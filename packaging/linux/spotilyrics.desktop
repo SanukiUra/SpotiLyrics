@@ -1,0 +1,29 @@
+[Desktop Entry]
+Name=SpotiLyrics
+GenericName=Synced lyrics
+GenericName[zh_CN]=同步歌词
+GenericName[zh_TW]=同步歌詞
+Comment=Follow the music playing on this device
+Comment[zh_CN]=跟随本机音乐播放器显示逐字歌词
+Comment[zh_TW]=跟隨本機音樂播放器顯示逐字歌詞
+Type=Application
+Icon=spotilyrics
+Exec=spotilyrics
+Terminal=false
+StartupWMClass=spotilyrics
+Categories=AudioVideo;Audio;Music;
+Keywords=lyrics;music;MPRIS;karaoke;
+Keywords[zh_CN]=歌词;音乐;桌面歌词;逐字;
+Actions=Demo;Desktop;
+
+[Desktop Action Demo]
+Name=Offline demo
+Name[zh_CN]=离线演示
+Name[zh_TW]=離線示範
+Exec=spotilyrics --offline --demo
+
+[Desktop Action Desktop]
+Name=Show desktop lyrics
+Name[zh_CN]=打开桌面歌词
+Name[zh_TW]=開啟桌面歌詞
+Exec=spotilyrics --desktop

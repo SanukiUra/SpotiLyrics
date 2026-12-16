@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+}
+def selectedAbis = providers.gradleProperty("abis").getOrElse("arm64-v8a,x86_64").split(",").toList()
+android {
+    namespace 'app.spotilyrics.local'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+    ndkVersion '27.2.12479018'
+    defaultConfig {
+        applicationId 'app.spotilyrics.local'
+        minSdk 29
+        targetSdk 35
+        ndk { abiFilters.addAll(selectedAbis) }
+        versionCode 4
+        versionName '0.1.0'
+    }
+    buildTypes {
+        preview {
+            initWith release
+            debuggable false
+            // Installable local test build, compatible with this checkout's
+            // debug install. No key or store credentials in the repository.
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    sourceSets.main.jniLibs.srcDirs = ["$buildDir/spotilyrics-libs"]
+    sourceSets.main.assets.srcDir("$buildDir/spotilyrics-notices")
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+def buildNative = tasks.register('compileRust', Exec) {
+    workingDir projectDir
+    def targets = selectedAbis
+    commandLine(["bash", "../../tools/android-native.sh"] + targets.toList())
+    inputs.property("abis", targets)
+    inputs.files(fileTree("../../assets") { include 'demo.*', 'sea.svg', 'icon.svg' })
+    inputs.files(fileTree("../../crates"), fileTree("src") { include '**/*.rs' },
+                 file("../../Cargo.lock"), file("Cargo.toml"), file("../../Cargo.toml"),
+                 file("../../tools/android-native.sh"), file("../../tools/release-paths.sh"))
+    outputs.files(targets.collect { file("$buildDir/spotilyrics-libs/$it/libspotilyrics_android.so") })
+}
+def notices = tasks.register('stageNotices', Sync) {
+    into("$buildDir/spotilyrics-notices")
+    from("../../LICENSE")
+    from("../../licenses") { include 'LICENSE*.txt' }
+    from("../../crates/spotilyrics-lyrics/data/opencc") {
+        include 'LICENSE.*', 'NOTICE'
+        rename 'NOTICE', 'NOTICE-OpenCC'
+    }
+}
+tasks.named("preBuild").configure { dependsOn(buildNative, notices) }

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.jar binary
+*.bat -text diff whitespace=cr-at-eol
+LICENSE.fmmseg -text diff whitespace=cr-at-eol

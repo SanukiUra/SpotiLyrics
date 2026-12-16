@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 288" width="1280" height="288" role="img" aria-labelledby="name">
+  <title id="name">SpotiLyrics</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1=".2" x2="1" y2=".8">
+      <stop stop-color="#492d62"/><stop offset=".5" stop-color="#2d264c"/><stop offset="1" stop-color="#252953"/>
+    </linearGradient>
+    <radialGradient id="dusk">
+      <stop stop-color="#ffb181"/><stop offset=".36" stop-color="#fa6c83" stop-opacity=".86"/>
+      <stop offset="1" stop-color="#e64888" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="evening">
+      <stop stop-color="#9589ff"/><stop offset=".55" stop-color="#7951cd" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#67409b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="surf" x1="0" x2="1" y1=".3" y2=".8">
+      <stop stop-color="#ffe5cc" stop-opacity=".48"/><stop offset=".26" stop-color="#fd99cc" stop-opacity=".05"/>
+      <stop offset=".65" stop-color="#af92ff" stop-opacity=".07"/><stop offset="1" stop-color="#ffb7cf" stop-opacity=".44"/>
+    </linearGradient>
+    <linearGradient id="icon" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffad80"/><stop offset=".47" stop-color="#ee607b"/><stop offset="1" stop-color="#7e48bc"/>
+    </linearGradient>
+    <clipPath id="bounds"><rect width="1280" height="288" rx="30"/></clipPath>
+  </defs>
+  <g clip-path="url(#bounds)">
+    <path fill="url(#sky)" d="M0 0h1280v288H0z"/>
+    <ellipse fill="url(#dusk)" cx="73" cy="300" rx="603" ry="393"/>
+    <ellipse fill="url(#evening)" cx="1240" cy="-65" rx="630" ry="440"/>
+    <ellipse fill="url(#dusk)" cx="1345" cy="345" rx="500" ry="320" opacity=".8"/>
+    <g fill="none" stroke="url(#surf)" stroke-width="1.5">
+      <path d="M-10 184C132 -49 189 363 429 235S657 90 883 190s305-222 422-85"/>
+      <path d="M-10 174C130 -14 220 344 432 239S701 69 886 201s282-212 419-84"/>
+      <path d="M-10 163C132 20 247 336 435 243S751 61 893 212s263-202 412-82"/>
+      <path d="M-10 153C131 54 272 316 438 247S791 54 898 223s248-191 407-79"/>
+      <path d="M-10 143C133 90 289 295 442 251S795 54 908 235s226-187 397-77"/>
+      <path d="M-10 133C135 127 314 273 445 255S810 52 922 247s202-179 383-75"/>
+      <path d="M-10 123C137 164 319 265 448 259S815 60 937 258s179-172 368-72"/>
+      <path d="M-10 113C139 201 340 248 451 263S844 73 953 269s155-161 352-70"/>
+      <path d="M-10 103C141 238 355 245 454 267S863 81 970 280s129-149 335-68"/>
+    </g>
+    <g transform="translate(333,80) scale(1.28)">
+      <rect x="2" y="2" width="96" height="96" rx="26" fill="url(#icon)"/>
+      <path d="M23 40v20m14-34v48m14-38v28m14-36v44m14-29v14" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+    </g>
+    <text x="493" y="176" fill="#fff" font-family="Inter,Segoe UI,Helvetica Neue,Arial,sans-serif" font-size="96" letter-spacing="-3.7" font-weight="700">SpotiLyrics</text>
+  </g>
+</svg>

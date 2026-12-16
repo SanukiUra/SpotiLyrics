@@ -1,0 +1,23 @@
+[package]
+name = "spotilyrics-platform-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotilyrics-platform.workspace = true
+spotilyrics-core.workspace = true
+
+[target.'cfg(target_os="macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = {version="0.3", default-features=false, features=["std","NSArray","NSDictionary","NSData","NSString","NSDate","NSUUID","NSValue","NSObjCRuntime","NSProcessInfo","NSError","NSObject","objc2-core-foundation","NSAppleEventDescriptor","objc2-core-services","libc"]}
+objc2-core-audio = {version="0.3",features=["objc2-foundation"]}
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-services = { version = "0.3", default-features = false, features = ["AE", "AEDataModel", "AEObjects", "AERegistry", "AppleEvents"] }
+block2="0.6"
+dispatch2="0.3"
+libloading="0.8"
+objc2-app-kit = {version="0.3",default-features=false,features=["std","NSRunningApplication","libc"]}

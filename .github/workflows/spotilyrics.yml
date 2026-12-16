@@ -1,0 +1,113 @@
+name: SpotiLyrics
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTUP_TOOLCHAIN: '1.93.0'
+
+jobs:
+  native:
+    name: ${{ matrix.platform }} native build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: Linux, os: ubuntu-24.04}
+          - {platform: Windows, os: windows-latest}
+          - {platform: macOS, os: macos-15}
+          - {platform: Android, os: ubuntu-24.04}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - name: Prepare Linux headless display and software Vulkan
+        if: matrix.platform == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libwayland-dev libegl1 libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool python3-pil python3-gi dbus-x11 vlc-bin vlc-plugin-base fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji desktop-file-utils
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)
+          test -r "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo 'SPOTILYRICS_REQUIRE_GPU=1' >> "$GITHUB_ENV"
+      - name: Format, test and lint the workspace
+        if: matrix.platform == 'Linux'
+        run: |
+          python3 tools/package-source.py
+          cargo fmt --all -- --check
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+      - name: Build Linux and exercise real windows, MPRIS, VLC and overlay teardown
+        if: matrix.platform == 'Linux'
+        run: |
+          bash tools/build-linux.sh
+          bash tools/package-linux.sh
+          dpkg-deb --raw-extract dist/spotilyrics_*_amd64.deb "$RUNNER_TEMP/pkg"
+          (cd "$RUNNER_TEMP/pkg" && md5sum -c DEBIAN/md5sums)
+          export SPOTILYRICS_PROFILE="$RUNNER_TEMP/pkg/usr/bin"
+          "$SPOTILYRICS_PROFILE/spotilyrics" --fonts
+          SPOTILYRICS_CAPTURE="$RUNNER_TEMP/screens" bash tools/x11.sh smoke interactions fonts interlude stress visual
+      - name: Lint Windows hosts and build PE executables
+        if: matrix.platform == 'Windows'
+        run: |
+          cargo clippy --locked -p spotilyrics-desktop --all-features --all-targets -- -D warnings
+          cargo test --locked -p spotilyrics-platform-windows
+          cargo test --locked -p spotilyrics-render --lib overlay_alpha
+          bash tools/build-windows.sh
+          ./dist/SpotiLyrics-Windows/spotilyrics.exe --fonts
+          if ! command -v makensis >/dev/null; then
+            export MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+            if [[ ! -x "$MAKENSIS" ]]; then choco install nsis -y --no-progress; fi
+          fi
+          bash tools/package-windows.sh
+          test -s dist/SpotiLyrics-*-windows-x64-setup.exe
+      - name: Lint macOS hosts, link and verify the app bundle
+        if: matrix.platform == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.2'
+        run: |
+          cargo clippy --locked -p spotilyrics-desktop --all-features --all-targets -- -D warnings
+          cargo test --locked -p spotilyrics-platform-macos
+          cargo test --locked -p spotilyrics-render --lib overlay_alpha
+          bash tools/build-macos.sh
+          ./target/release/spotilyrics --fonts
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'Android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK and NDK
+        if: matrix.platform == 'Android'
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Lint both ABIs, assemble and verify Android APK
+        if: matrix.platform == 'Android'
+        run: |
+          bash tools/android-native.sh --clippy arm64-v8a x86_64
+          bash tools/build-android.sh
+          apk=dist/SpotiLyrics-Android/SpotiLyrics-debug.apk
+          for abi in arm64-v8a x86_64; do unzip -t "$apk" "lib/$abi/libspotilyrics_android.so"; done
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          bash tools/build-android.sh --preview
+          apk=dist/SpotiLyrics-Android/SpotiLyrics-0.1.0-android-arm64-v8a.apk
+          test "$(unzip -Z1 "$apk" | grep '^lib/')" = lib/arm64-v8a/libspotilyrics_android.so
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"

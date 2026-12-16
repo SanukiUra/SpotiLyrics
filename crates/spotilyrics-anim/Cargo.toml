@@ -1,0 +1,12 @@
+[package]
+name = "spotilyrics-anim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotilyrics-core.workspace = true
+rustfft = "6"
+unicode-segmentation = "1"

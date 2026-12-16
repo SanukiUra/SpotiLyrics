@@ -1,0 +1,35 @@
+[package]
+name = "spotilyrics-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+resvg = {version="0.45",default-features=false}
+spotilyrics-anim.workspace = true
+spotilyrics-core.workspace = true
+serde.workspace=true
+wgpu="25"
+glyphon="0.9"
+swash="0.2"
+bytemuck={version="1",features=["derive","min_const_generics"]}
+unicode-segmentation = "1"
+unicode-script = "0.5"
+
+[dev-dependencies]
+pollster = "0.4"
+image = { version="0.25", default-features=false, features=["jpeg","png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sys-locale = "0.3"
+fontconfig = { version = "0.11", features = ["dlopen"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-text = "21"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Graphics_DirectWrite", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "implement"] }
+windows-core = "0.58"

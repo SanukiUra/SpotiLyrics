@@ -1,0 +1,24 @@
+/target/
+
+!apps/desktop/src/bin/
+/apps/android/.gradle/
+/apps/android/.kotlin/
+/apps/android/build/
+/apps/android/local.properties
+*.jks
+*.keystore
+
+# Only OS fonts are used. Prevent accidental addition of font data.
+*.ttf
+*.ttc
+*.otf
+*.otc
+*.woff
+*.woff2
+/dist/
+/work/
+__pycache__/
+*.pyc
+*.p12
+*.pfx
+.DS_Store

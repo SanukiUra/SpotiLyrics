@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>SpotiLyrics</string>
+    <key>CFBundleIdentifier</key><string>app.spotilyrics.local</string>
+    <key>CFBundleName</key><string>SpotiLyrics</string>
+    <key>CFBundleDisplayName</key><string>SpotiLyrics</string>
+    <key>CFBundleIconFile</key><string>SpotiLyrics</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>LSMinimumSystemVersion</key><string>14.2</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>启用低音律动时在本机分析系统播放的音频，不录制麦克风或保存音频。</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>读取本机 Spotify 或音乐 App 的当前曲目和进度，以同步歌词，并响应你的播放控制。不需要登录账号。</string>
+</dict>
+</plist>

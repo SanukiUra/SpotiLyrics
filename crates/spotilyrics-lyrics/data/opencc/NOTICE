@@ -1,0 +1,6 @@
+The OpenCC simplified/traditional character and phrase dictionaries here
+are reproduced from opencc-fmmseg 0.8.0/dicts, with line endings normalized.
+OpenCC, Copyright (c) 2010–2022 BYVoid, Apache-2.0 (LICENSE.OpenCC).
+https://github.com/BYVoid/OpenCC
+opencc-fmmseg, Copyright (c) 2025 laisuk, MIT (LICENSE.fmmseg).
+https://github.com/laisuk/opencc-fmmseg

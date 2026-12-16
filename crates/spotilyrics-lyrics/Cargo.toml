@@ -1,0 +1,22 @@
+[package]
+name = "spotilyrics-lyrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotilyrics-core.workspace = true
+regex="1"
+roxmltree="0.20"
+serde.workspace=true
+serde_json.workspace=true
+base64 = "0.22"
+flate2 = "1"
+encoding_rs = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+url = "2"
+reqwest = { version="0.12", default-features=false, features=["blocking","rustls-tls","json","gzip","system-proxy"] }
+tempfile = "3"
