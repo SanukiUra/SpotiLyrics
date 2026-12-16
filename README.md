@@ -34,7 +34,7 @@ cargo run --locked -- --demo --offline
 | 构建目标 | 前置条件 | 命令 |
 | --- | --- | --- |
 | Linux x86_64 | C 工具链、pkg-config、Fontconfig、XKB、X11 / Wayland、Vulkan 驱动。生成 DEB 还需 dpkg 和 binutils。 | `bash tools/build-linux.sh`<br>`bash tools/package-linux.sh` |
-| Windows x64 | MSVC、Windows SDK、Git Bash 和支持 amd64-unicode 的 NSIS 3.10+ | `bash tools/build-windows.sh`<br>`bash tools/package-windows.sh` |
+| Windows x64 | MSVC、Windows SDK、Git Bash 和支持 amd64-unicode 的 [NSIS 3.10+](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-nsis) | `bash tools/build-windows.sh`<br>`bash tools/package-windows.sh` |
 | macOS arm64 | Apple Silicon Mac、Xcode 命令行工具 | `bash tools/build-macos.sh` |
 | Android arm64-v8a | Linux 或 macOS、JDK 17 或 21、Android SDK 35、Build Tools 35.0.0、NDK 27.2.12479018。设置 `ANDROID_HOME`。 | `rustup target add aarch64-linux-android`<br>`bash tools/build-android.sh --preview` |
 

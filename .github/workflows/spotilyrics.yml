@@ -70,10 +70,19 @@ jobs:
           cargo test --locked -p spotilyrics-render --lib overlay_alpha
           bash tools/build-windows.sh
           ./dist/SpotiLyrics-Windows/spotilyrics.exe --fonts
-          if ! command -v makensis >/dev/null; then
-            export MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
-            if [[ ! -x "$MAKENSIS" ]]; then choco install nsis -y --no-progress; fi
-          fi
+      - name: Install NSIS with x64 Unicode stubs
+        if: matrix.platform == 'Windows'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-nsis
+      - name: Build the native x64 installer
+        if: matrix.platform == 'Windows'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          test -f /ucrt64/share/nsis/Stubs/zlib-amd64-unicode
+          test -f /ucrt64/share/nsis/Stubs/lzma_solid-amd64-unicode
           bash tools/package-windows.sh
           test -s dist/SpotiLyrics-*-windows-x64-setup.exe
       - name: Lint macOS hosts, link and verify the app bundle

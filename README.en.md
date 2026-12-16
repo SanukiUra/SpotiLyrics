@@ -34,7 +34,7 @@ cargo run --locked -- --demo --offline
 | Target | Requirements | Commands |
 | --- | --- | --- |
 | Linux x86_64 | C toolchain, pkg-config, Fontconfig, XKB, X11 / Wayland, Vulkan driver. Packaging also needs dpkg and binutils. | `bash tools/build-linux.sh`<br>`bash tools/package-linux.sh` |
-| Windows x64 | MSVC, Windows SDK, Git Bash and NSIS 3.10+ with amd64-unicode support | `bash tools/build-windows.sh`<br>`bash tools/package-windows.sh` |
+| Windows x64 | MSVC, Windows SDK, Git Bash and [NSIS 3.10+](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-nsis) with amd64-unicode support | `bash tools/build-windows.sh`<br>`bash tools/package-windows.sh` |
 | macOS arm64 | Apple Silicon Mac with Xcode Command Line Tools | `bash tools/build-macos.sh` |
 | Android arm64-v8a | Linux or macOS, JDK 17 or 21, Android SDK 35, Build Tools 35.0.0, NDK 27.2.12479018. Set `ANDROID_HOME`. | `rustup target add aarch64-linux-android`<br>`bash tools/build-android.sh --preview` |
 
