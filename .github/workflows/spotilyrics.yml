@@ -3,7 +3,9 @@ name: SpotiLyrics
 on:
   push:
     branches: ['**']
+    paths-ignore: ['README.md', 'README.en.md']
   pull_request:
+    paths-ignore: ['README.md', 'README.en.md']
   workflow_dispatch:
 
 permissions:

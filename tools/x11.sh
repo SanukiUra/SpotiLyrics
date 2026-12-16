@@ -21,7 +21,8 @@ for suite in "$@"; do
         export XDG_CACHE_HOME="$temp/cache" XDG_CONFIG_HOME="$temp/config" XDG_DATA_HOME="$temp/data"
         export XDG_RUNTIME_DIR="$temp/run" HOME="$temp"
         mkdir -m700 "$XDG_RUNTIME_DIR"
-        dbus-run-session -- xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp" \
+        # Keep this suite's display alive between consecutive application launches.
+        dbus-run-session -- xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp -noreset" \
             /usr/bin/python3 "tools/$suite.py"
     )
 done
