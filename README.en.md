@@ -15,7 +15,9 @@
 - **Find lyrics.** Open LRC, LYS, LYL, YRC, QRC, KRC or TTML files. Search QQ Music, NetEase Cloud Music, Kugou, Musixmatch or LRCLIB. If the automatic match is wrong, choose another result and SpotiLyrics will remember it.
 - **Customize the view.** Choose separate Latin and CJK fonts. For floating lyrics, adjust background opacity and choose between blurred cover art and the view behind the window. Backdrop blur depends on your operating system.
 
-SpotiLyrics controls only local media sessions. You don’t need to sign in to Spotify in the app, and there’s no cloud playback. Online matching is enabled by default. It uses track information to find lyrics and load cover art.
+SpotiLyrics controls playback through local media sessions. It works with **Spotify**, **NetEase Cloud Music**, **QQ Music** and other players that support system media controls.
+
+You don’t need to sign in to Spotify in SpotiLyrics, and there’s no cloud playback. Online matching is enabled by default. It uses track information to find lyrics and load cover art.
 
 ## Installation
 
