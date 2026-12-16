@@ -21,7 +21,7 @@ SpotiLyrics 通过本机媒体会话控制播放，可搭配 **Spotify**、**网
 
 ## 安装
 
-从项目的 **[Releases](https://github.com/SanukiUra/SpotiLyrics/releases)** 选择与设备对应的文件。
+从项目的 **[Releases](https://github.com/SanukiUra/SpotiLyrics/releases)** 选择与设备对应的安装包。目前提供 **Debian x64**（`.deb`）、**Apple Silicon Mac**（`.dmg`）、**Android arm64-v8a**（`.apk`）和 **Windows x64**（`.exe`）版本。其他操作系统或架构请[自行从源码构建](#构建)。
 
 [使用指南与快捷键](docs/usage.md) · [平台支持](docs/platform-traits.md) · [测试记录](docs/spotilyrics-validation.md)
 

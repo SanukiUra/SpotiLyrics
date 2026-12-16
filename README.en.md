@@ -21,7 +21,7 @@ You don’t need to sign in to Spotify in SpotiLyrics, and there’s no cloud pl
 
 ## Installation
 
-Choose the file for your device on the project’s **[Releases](https://github.com/SanukiUra/SpotiLyrics/releases)** page.
+Choose the installer for your device on the project’s **[Releases](https://github.com/SanukiUra/SpotiLyrics/releases)** page. Packages are available for **Debian x64** (`.deb`), **Macs with Apple silicon** (`.dmg`), **Android arm64-v8a** (`.apk`) and **Windows x64** (`.exe`). For other operating systems or architectures, [build from source](#building).
 
 [Usage and shortcuts](docs/usage.en.md) · [Platform details (中文)](docs/platform-traits.md) · [Test results (中文)](docs/spotilyrics-validation.md)
 
