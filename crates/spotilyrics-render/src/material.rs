@@ -67,6 +67,7 @@ pub struct Background {
     pub changed: Option<Instant>,
     pub initialized: bool,
     pub(super) artwork_rendered: bool,
+    revision: u64,
 }
 fn dimensions([w, h]: [u32; 2], m: Material) -> [u32; 2] {
     if m.artwork_only {
@@ -158,7 +159,12 @@ impl Background {
             changed: None,
             initialized: false,
             artwork_rendered: false,
+            revision: 0,
         }
+    }
+    /// Only a settled static cover has a stable, time-independent output.
+    pub fn static_revision(&self) -> Option<u64> {
+        self.artwork_rendered.then_some(self.revision)
     }
     pub fn paint(&mut self, ctx: &mut draw::Context<'_>, time: f64, m: Material) {
         let [w, h] = ctx.size.map(|x| x as f32);
@@ -231,6 +237,7 @@ impl Background {
             };
             self.filter.tile([0., 0., sw, sh], sigma, None);
             self.filter.run(ctx.device, ctx.queue, ctx.encoder, true);
+            self.revision = self.revision.wrapping_add(1);
             self.artwork_rendered = m.artwork_only && progress >= 1.;
         }
         let grid = &self.grids[usize::from(portrait)];

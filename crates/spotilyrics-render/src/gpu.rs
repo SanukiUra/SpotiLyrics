@@ -443,7 +443,15 @@ impl Renderer {
         self.text.paint(
             &mut ctx,
             &scene.labels,
-            (scene.material.plus_lighter && !scene.transparent).then_some(&self.canvas.texture),
+            (scene.material.plus_lighter && !scene.transparent).then(|| super::text::Backdrop {
+                texture: &self.canvas.texture,
+                artwork: self
+                    .background
+                    .static_revision()
+                    .filter(|_| scene.cover_panel.is_none())
+                    .map(|revision| (revision, scene.material.dpi)),
+                controls: &scene.shapes[..scene.foreground.unwrap_or(scene.shapes.len())],
+            }),
         )?;
         if let Some(start) = scene.foreground {
             let mut pass = draw::begin(ctx.encoder, ctx.view, "Panels", true);

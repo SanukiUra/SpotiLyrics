@@ -381,8 +381,16 @@ fn sample_actual_wipes_and_blur() {
                 glow,
             });
         }
-        text.paint(&mut ctx, &[label], gray.map(|_| &target))
-            .unwrap();
+        text.paint(
+            &mut ctx,
+            &[label],
+            gray.map(|_| super::text::Backdrop {
+                texture: &target,
+                artwork: None,
+                controls: &[],
+            }),
+        )
+        .unwrap();
         read_channel(&device, &queue, encoder, &target, &read, 0)
     };
     let mut probe = |ms, blur, glow, fade| render(&row, ms, blur, glow, fade, 0., None);

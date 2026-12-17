@@ -391,9 +391,62 @@ impl LayoutPass {
         true
     }
 }
+#[derive(Clone, Copy)]
+pub(super) struct Backdrop<'a> {
+    pub texture: &'a g::Texture,
+    pub artwork: Option<(u64, f32)>,
+    pub controls: &'a [super::Shape],
+}
+#[derive(Default)]
+struct Snapshot {
+    artwork: Option<(u64, f32)>,
+    size: [u32; 2],
+    bounds: [u32; 4],
+    controls: Vec<super::Shape>,
+}
+impl Snapshot {
+    /// PlusLighter reads pixels before labels and panels. A moving progress
+    /// bar outside that rectangle must not invalidate the snapshot.
+    fn update(
+        &mut self,
+        artwork: Option<(u64, f32)>,
+        size: [u32; 2],
+        bounds: [u32; 4],
+        controls: &[super::Shape],
+    ) -> bool {
+        if artwork.is_none() {
+            self.artwork = None;
+            return true;
+        }
+        let [left, top, right, bottom] = bounds.map(|v| v as f32);
+        let visible = controls.iter().filter(|shape| {
+            let r = shape.rect;
+            // Include the antialias fringe and Gaussian support in scene.wgsl.
+            let bleed = 1. + 3. * shape.sigma;
+            r.x - bleed < right
+                && r.y - bleed < bottom
+                && r.x + r.w + bleed > left
+                && r.y + r.h + bleed > top
+        });
+        if self.artwork == artwork
+            && self.size == size
+            && self.bounds == bounds
+            && visible.clone().eq(&self.controls)
+        {
+            return false;
+        }
+        self.artwork = artwork;
+        self.size = size;
+        self.bounds = bounds;
+        self.controls.clear();
+        self.controls.extend(visible.copied());
+        true
+    }
+}
 struct Layer {
     filter: Filter,
     backdrop: g::Texture,
+    snapshot: Snapshot,
     group: g::BindGroup,
 }
 pub struct Text {
@@ -450,7 +503,7 @@ impl Text {
         &mut self,
         ctx: &mut draw::Context<'_>,
         labels: &'a [Label<'a>],
-        canvas: Option<&g::Texture>,
+        canvas: Option<Backdrop<'_>>,
     ) -> Result<(Vec<Prepared<'a>>, [f32; 2]), String> {
         self.scrolling = false;
         let mut items = Vec::new();
@@ -552,7 +605,7 @@ impl Text {
             right.saturating_sub(left).max(1),
             bottom.saturating_sub(top).max(1),
         ];
-        let back_format = canvas.map_or(draw::HDR, g::Texture::format);
+        let back_format = canvas.map_or(draw::HDR, |c| c.texture.format());
         if width > 0
             && self.layer.as_ref().is_none_or(|l| {
                 l.filter.size[0] < width
@@ -592,12 +645,16 @@ impl Text {
                 filter,
                 group,
                 backdrop,
+                snapshot: Snapshot::default(),
             })
         }
         if width > 0
-            && let (Some(texture), Some(layer)) = (canvas, &self.layer)
+            && let (Some(source), Some(layer)) = (canvas, &mut self.layer)
+            && layer
+                .snapshot
+                .update(source.artwork, ctx.size, bounds, source.controls)
         {
-            let mut from = texture.as_image_copy();
+            let mut from = source.texture.as_image_copy();
             from.origin = g::Origin3d {
                 x: left,
                 y: top,
@@ -637,7 +694,7 @@ impl Text {
         &mut self,
         ctx: &mut draw::Context<'_>,
         labels: &[Label<'_>],
-        canvas: Option<&g::Texture>,
+        canvas: Option<Backdrop<'_>>,
     ) -> Result<(), String> {
         let (items, origin) = self.prepare(ctx, labels, canvas)?;
         self.quads.clear();
@@ -847,6 +904,36 @@ fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backdrop_tracks_only_pixels_below_the_lyrics() {
+        use crate::{Paint, Scene};
+        let mut snapshot = Snapshot::default();
+        let size = [800, 600];
+        let bounds = [400, 60, 795, 580];
+        let cover = Some((9, 1.));
+        let mut scene = Scene::default();
+        scene.add(Rect::new(20., 500., 128., 4.), Paint::White, 1., 0.7);
+        assert!(snapshot.update(cover, size, bounds, &scene.shapes));
+        scene.shapes[0].rect.w += 40.;
+        assert!(!snapshot.update(cover, size, bounds, &scene.shapes));
+        // The cover ends before the lyrics but the shadow extends into them.
+        scene.cover(Rect::new(80., 85., 315., 315.), 5., 1., false);
+        assert!(snapshot.update(cover, size, bounds, &scene.shapes));
+        assert_eq!(snapshot.controls.len(), 1);
+        scene.shapes[1].alpha += 0.05;
+        assert!(snapshot.update(cover, size, bounds, &scene.shapes));
+        assert!(!snapshot.update(cover, size, bounds, &scene.shapes));
+        assert!(snapshot.update(cover, size, bounds, &[]));
+        assert!(snapshot.update(Some((10, 1.)), size, bounds, &[]));
+        assert!(snapshot.update(cover, size, bounds, &[]));
+        assert!(snapshot.update(Some((9, 1.5)), size, bounds, &[]));
+        assert!(snapshot.update(cover, [900, 600], bounds, &[]));
+        assert!(snapshot.update(cover, size, bounds, &[]));
+        assert!(snapshot.update(cover, size, [420, 60, 795, 580], &[]));
+        assert!(snapshot.update(None, size, bounds, &[]));
+        assert!(snapshot.update(None, size, bounds, &[]));
+        assert!(snapshot.update(cover, size, bounds, &[]));
+    }
     #[test]
     fn non_bmp_syllables_use_cluster_boundaries() {
         let row = Row {
