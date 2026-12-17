@@ -163,7 +163,9 @@ impl Runtime {
         if let Some(view) = &mut self.floating {
             let preview = self.player.ui.overlay_preview();
             let prefs = preview.as_ref();
-            view.gpu.typography().configure(prefs.fonts());
+            view.gpu
+                .typography()
+                .configure_at_scale(prefs.fonts(), view.dpi);
             if prefs.overlay_artwork && view.cover_revision != Some(self.player.cover_revision) {
                 view.gpu.artwork(self.player.artwork());
                 view.cover_revision = Some(self.player.cover_revision);

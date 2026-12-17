@@ -198,7 +198,7 @@ impl Ui {
             dpi,
         } = frame;
         self.chrome.fonts = fonts.available();
-        if fonts.configure(self.prefs.fonts()) {
+        if fonts.configure_at_scale(self.prefs.fonts(), dpi) {
             self.lyrics.reset();
         }
         let pos = self.position(s, actual);

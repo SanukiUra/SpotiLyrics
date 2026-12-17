@@ -1,7 +1,8 @@
 //! Shape once for both measurement and rendering. A visual line break never
 //! resets the logical advance used by the syllable mask.
 use glyphon::{
-    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Weight, Wrap, fontdb,
+    Attrs, AttrsList, CacheKey, Family, FontSystem, ShapeLine, Shaping, Weight, Wrap,
+    cosmic_text::BidiParagraphs, fontdb,
 };
 use std::{
     collections::HashMap,
@@ -34,6 +35,8 @@ impl Role {
 pub(crate) struct Glyph {
     pub key: CacheKey,
     pub weight: u16,
+    /// Logical optical size in 1/64 pt. Zero for faces without optical sizing.
+    pub optical: u16,
     pub start: usize,
     pub end: usize,
     pub x: f32,
@@ -116,6 +119,7 @@ struct Key {
     width: u32,
 }
 mod installed;
+mod optical;
 use installed::Installed;
 pub use installed::{FontAvailability, FontOptions, SfPro};
 
@@ -211,6 +215,7 @@ struct Faces {
     installed: Installed,
     options: FontOptions,
     primary: [Option<fontdb::ID>; 3],
+    optical: [Option<optical::Face>; 3],
     aliases: HashMap<fontdb::ID, String>,
     resolved: HashMap<NativeFace, Option<fontdb::ID>>,
     glyphs: [HashMap<String, Option<fontdb::ID>>; 3],
@@ -239,6 +244,10 @@ impl Faces {
             if let Some(id) = self.primary[i] {
                 self.bind(fonts, id);
             }
+            self.optical[i] = self.primary[i]
+                .filter(|_| !options.system_western)
+                .and_then(|id| self.aliases.get(&id))
+                .and_then(|alias| optical::Face::detect(fonts, alias));
         }
     }
     fn cjk(&self, i: usize) -> &[fontdb::ID] {
@@ -344,6 +353,7 @@ impl Faces {
 pub struct Typography {
     pub(crate) fonts: FontSystem,
     faces: Faces,
+    scale_factor: f32,
     cache: HashMap<Key, HashMap<String, Arc<Paragraph>>>,
     cache_count: usize,
     cache_glyphs: usize,
@@ -387,6 +397,7 @@ impl Typography {
             line_metrics,
             fonts,
             faces,
+            scale_factor: 1.,
             cache: HashMap::new(),
             cache_count: 0,
             cache_glyphs: 0,
@@ -411,12 +422,23 @@ impl Typography {
     /// Reuse the OS font database and glyph atlas. Only measurements and
     /// script resolutions depend on the selection.
     pub fn configure(&mut self, wanted: FontOptions) -> bool {
+        self.configure_at_scale(wanted, self.scale_factor)
+    }
+    pub fn configure_at_scale(&mut self, wanted: FontOptions, scale_factor: f32) -> bool {
         let options = wanted.effective(self.available());
-        if options == self.faces.options {
+        let scale = if scale_factor.is_finite() && scale_factor > 0. {
+            scale_factor
+        } else {
+            1.
+        };
+        let changed_scale = self.scale_factor != scale;
+        self.scale_factor = scale;
+        if options != self.faces.options {
+            self.faces.configure(&mut self.fonts, options);
+            self.line_metrics = Self::measure_primary(&mut self.fonts, &self.faces);
+        } else if !changed_scale || self.faces.optical.iter().all(Option::is_none) {
             return false;
         }
-        self.faces.configure(&mut self.fonts, options);
-        self.line_metrics = Self::measure_primary(&mut self.fonts, &self.faces);
         self.cache.clear();
         self.cache_count = 0;
         self.cache_glyphs = 0;
@@ -477,8 +499,13 @@ impl Typography {
                         } else {
                             face.weight.0
                         };
+                        let optical = if glyph.optical > 0 {
+                            format!(", opsz={}", f32::from(glyph.optical) / 64.)
+                        } else {
+                            String::new()
+                        };
                         let label = format!(
-                            "系统 {} ({}, {}{})",
+                            "系统 {} ({}, {}{}{optical})",
                             face.families.first().map_or("?", |f| f.0.as_str()),
                             face.post_script_name,
                             if variable { "wght=" } else { "" },
@@ -529,26 +556,19 @@ impl Typography {
         let default = self
             .faces
             .attrs(&self.fonts, self.faces.primary[slot(weight)], weight);
-        let spans: Vec<_> = runs
-            .iter()
-            .enumerate()
-            .map(|(j, &(from, id))| {
-                let to = runs.get(j + 1).map_or(text.len(), |&(i, _)| i);
-                (&text[from..to], self.faces.attrs(&self.fonts, id, weight))
-            })
-            .collect();
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.3));
-        buffer.set_wrap(
-            &mut self.fonts,
-            if width.is_some() {
-                Wrap::WordOrGlyph
-            } else {
-                Wrap::None
-            },
-        );
-        buffer.set_size(&mut self.fonts, width, None);
-        buffer.set_rich_text(&mut self.fonts, spans, &default, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        let weight_value = if role == Role::Translation {
+            520
+        } else {
+            weight.0
+        };
+        let instance = self.faces.optical[slot(weight)]
+            .as_ref()
+            .map(|face| face.instance(weight_value, size / self.scale_factor));
+        let wrap = if width.is_some() {
+            Wrap::WordOrGlyph
+        } else {
+            Wrap::None
+        };
         let (base, height) = self.line_metrics[slot(weight)];
         let mut ascent = base * size;
         let line_height = (height * size).ceil();
@@ -564,55 +584,75 @@ impl Typography {
             advance: 0.,
             rtl: false,
         };
-        let offsets: Vec<_> = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
-        for line in buffer.layout_runs() {
-            let first = layout.glyphs.len();
-            let base = offsets.get(line.line_i).copied().unwrap_or(0);
-            if first == 0 {
-                layout.rtl = line.rtl
+        // Work with the same paragraph and word shaper as Buffer, so
+        // variable font positions are available before it decides where to wrap.
+        let mut run = 0;
+        for paragraph in BidiParagraphs::new(text).chain(text.is_empty().then_some(text)) {
+            let base = paragraph.as_ptr() as usize - text.as_ptr() as usize;
+            let mut attrs = AttrsList::new(&default);
+            let mut at = base;
+            while at < base + paragraph.len() {
+                while runs.get(run + 1).is_some_and(|&(next, _)| next <= at) {
+                    run += 1;
+                }
+                let end = runs
+                    .get(run + 1)
+                    .map_or(text.len(), |&(next, _)| next)
+                    .min(base + paragraph.len());
+                let attr = self.faces.attrs(&self.fonts, runs[run].1, weight);
+                if attr != default {
+                    attrs.add_span(at - base..end - base, &attr);
+                }
+                at = end;
             }
-            let origin = line
-                .glyphs
-                .iter()
-                .map(|g| g.x)
-                .reduce(f32::min)
-                .unwrap_or_default();
-            for g in line.glyphs {
-                let (key, _, _) = CacheKey::new(
-                    g.font_id,
-                    g.glyph_id,
-                    g.font_size * OVERSAMPLE,
-                    (0., 0.),
-                    g.cache_key_flags,
-                );
-                layout.glyphs.push(Glyph {
-                    key,
-                    weight: if role == Role::Translation {
-                        520
-                    } else {
-                        weight.0
-                    },
-                    start: base + g.start,
-                    end: base + g.end,
-                    x: g.x - origin,
-                    offset: g.x_offset * g.font_size,
-                    baseline: layout.height + ascent + g.y - g.font_size * g.y_offset,
-                    advance: g.w,
-                    before: 0.,
-                    line_width: line.line_w,
-                    rtl: g.level.is_rtl(),
-                });
+            let mut shaped =
+                ShapeLine::new(&mut self.fonts, paragraph, &attrs, Shaping::Advanced, 8);
+            if let Some(instance) = &instance {
+                instance.apply(&mut shaped, paragraph);
             }
-            // Layout glyphs are in visual order. Animation follows source order.
-            layout.glyphs[first..].sort_by_key(|g| g.start);
-            for g in &mut layout.glyphs[first..] {
-                g.before = layout.advance;
-                layout.advance += g.advance;
+            for line in shaped.layout(size, width, wrap, None, None) {
+                let first = layout.glyphs.len();
+                if first == 0 {
+                    layout.rtl = shaped.rtl;
+                }
+                let origin = line
+                    .glyphs
+                    .iter()
+                    .map(|g| g.x)
+                    .reduce(f32::min)
+                    .unwrap_or_default();
+                for g in line.glyphs {
+                    let (key, _, _) = CacheKey::new(
+                        g.font_id,
+                        g.glyph_id,
+                        g.font_size * OVERSAMPLE,
+                        (0., 0.),
+                        g.cache_key_flags,
+                    );
+                    layout.glyphs.push(Glyph {
+                        key,
+                        weight: weight_value,
+                        optical: instance.as_ref().map_or(0, |v| v.optical_size(g.font_id)),
+                        start: base + g.start,
+                        end: base + g.end,
+                        x: g.x - origin,
+                        offset: g.x_offset * g.font_size,
+                        baseline: layout.height + ascent + g.y - g.font_size * g.y_offset,
+                        advance: g.w,
+                        before: 0.,
+                        line_width: line.w,
+                        rtl: g.level.is_rtl(),
+                    });
+                }
+                // Layout glyphs are in visual order. Animation follows source order.
+                layout.glyphs[first..].sort_by_key(|g| g.start);
+                for g in &mut layout.glyphs[first..] {
+                    g.before = layout.advance;
+                    layout.advance += g.advance;
+                }
+                layout.height += line_height;
+                layout.width = layout.width.max(line.w);
             }
-            layout.height += line_height;
-            layout.width = layout.width.max(line.line_w)
         }
         if self.cache_count >= 2048 || self.cache_glyphs > 100_000 {
             self.cache.clear();
@@ -687,6 +727,69 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn optical_size_tracks_logical_points_and_keeps_utf16_stops() {
+        let mut ty = Typography::default();
+        if ty.faces.optical[2].is_none() {
+            // On hosts with both Display and the variable family installed,
+            // exercise the latter without changing the user's selection.
+            let Some(face) = ty
+                .fonts
+                .db()
+                .faces()
+                .find(|f| {
+                    f.post_script_name == "SFPro-Regular"
+                        && weight_axis(ty.fonts.db(), f.id).is_some()
+                })
+                .cloned()
+            else {
+                return;
+            };
+            let mut db = fontdb::Database::new();
+            db.push_face_info(face);
+            ty = Typography::with_fonts(FontSystem::new_with_locale_and_db("en-US".into(), db));
+        }
+        if ty.faces.optical[2].is_none() {
+            return;
+        }
+        let text = "Vivi office AV";
+        let first = ty.shape(text, Role::Lyric, 36., None);
+        let large = first.glyphs[0].optical;
+        assert!(
+            first
+                .glyphs
+                .iter()
+                .all(|g| g.optical == large && g.weight == 700)
+        );
+        assert!(ty.configure_at_scale(FontOptions::default(), 2.));
+        let second = ty.shape(text, Role::Lyric, 36., None);
+        assert!(!ty.configure_at_scale(FontOptions::default(), 2.));
+        let small = second.glyphs[0].optical;
+        assert!(second.glyphs.iter().all(|g| g.optical == small));
+        assert!(large > small && small > 0);
+        assert!((first.width - second.width).abs() > 0.1);
+        let logical = ty.shape(text, Role::Lyric, 36., Some(110.));
+        assert!(logical.height > second.height && logical.width <= 110.01);
+        let stops = logical.stops(text);
+        assert_eq!(stops.len(), text.encode_utf16().count() + 1);
+        assert!(stops.windows(2).all(|w| w[0].x <= w[1].x));
+        ty.configure_at_scale(FontOptions::default(), 1.);
+        assert!((ty.shape(text, Role::Lyric, 18., None).width * 2. - second.width).abs() < 0.01);
+    }
+
+    #[test]
+    fn explicit_breaks_keep_source_indices_in_mixed_script_paragraphs() {
+        let mut ty = Typography::default();
+        let text = "first\n海と空\n\nVivi\u{2029}last";
+        let shape = ty.shape(text, Role::Lyric, 32., None);
+        for word in ["first", "海", "Vivi", "last"] {
+            let at = text.find(word).unwrap();
+            assert!(shape.glyphs.iter().any(|g| g.start == at), "{word}");
+        }
+        assert_eq!(shape.stops(text).len(), text.encode_utf16().count() + 1);
+        assert!(ty.shape("", Role::Regular, 18., None).height > 0.);
+    }
+
     #[test]
     fn ligature_splits_and_grapheme_boundaries() {
         let mut points = vec![Stop::default()];

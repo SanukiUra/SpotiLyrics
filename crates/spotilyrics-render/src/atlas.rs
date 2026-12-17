@@ -42,7 +42,7 @@ pub(crate) struct Atlas {
     side: u32,
     pages: Vec<Page>,
     swash: ScaleContext,
-    sprites: HashMap<(CacheKey, u16), Option<Sprite>>,
+    sprites: HashMap<(CacheKey, u16, u16), Option<Sprite>>,
 }
 impl Atlas {
     pub fn new(device: &g::Device) -> Self {
@@ -63,7 +63,10 @@ impl Atlas {
         self.sprites.clear()
     }
     pub fn get(&self, g: &Glyph) -> Option<Sprite> {
-        self.sprites.get(&(g.key, g.weight)).copied().flatten()
+        self.sprites
+            .get(&(g.key, g.weight, g.optical))
+            .copied()
+            .flatten()
     }
     pub fn reserve(
         &mut self,
@@ -72,20 +75,22 @@ impl Atlas {
         ctx: &draw::Context<'_>,
         repacked: bool,
     ) -> bool {
-        let key = (glyph.key, glyph.weight);
+        let key = (glyph.key, glyph.weight, glyph.optical);
         if self.sprites.contains_key(&key) {
             return true;
         }
         let Some(font) = ty.fonts.get_font(glyph.key.font_id) else {
             return true;
         };
-        // A variable PingFang/Inter file can back all three weights with the
-        // same face ID. The raster cache and scaler must both include wght.
+        // A variable face can have the same pixel size and weight at
+        // different display scales. Include optical size in the atlas key.
+        let axes = std::iter::once(("wght", f32::from(glyph.weight)))
+            .chain((glyph.optical != 0).then_some(("opsz", f32::from(glyph.optical) / 64.)));
         let mut scaler = self
             .swash
             .builder(font.as_swash())
             .size(f32::from_bits(glyph.key.font_size_bits))
-            .variations([("wght", glyph.weight as f32)])
+            .variations(axes)
             .hint(false)
             .build();
         let Some(image) = Render::new(&[

@@ -64,12 +64,12 @@ impl Floating {
         };
         let preview = player.ui.overlay_preview();
         let prefs = preview.as_ref();
-        renderer.typography().configure(prefs.fonts());
+        let dpi = self.window.scale_factor() as f32;
+        renderer.typography().configure_at_scale(prefs.fonts(), dpi);
         if prefs.overlay_artwork && self.cover_revision != Some(player.cover_revision) {
             renderer.artwork(player.artwork());
             self.cover_revision = Some(player.cover_revision);
         }
-        let dpi = self.window.scale_factor() as f32;
         let height = overlay::logical_height(prefs);
         if self.height != height {
             self.height = height;

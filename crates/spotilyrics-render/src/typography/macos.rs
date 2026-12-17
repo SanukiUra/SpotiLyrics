@@ -122,6 +122,48 @@ mod tests {
         }
     }
     #[test]
+    fn variable_ui_font_matches_core_text_across_optical_sizes() {
+        use super::super::{Role, Typography};
+        use core_foundation::attributed_string::CFMutableAttributedString;
+        use core_text::{line::CTLine, string_attributes::kCTFontAttributeName};
+
+        // Isolate the built-in UI font even if the user installed Display.
+        let mut ty = Typography::with_fonts(FontSystem::new_with_locale_and_db(
+            "en-US".into(),
+            fontdb::Database::new(),
+        ));
+        assert_eq!(ty.available().sf_pro, Some(SfPro::System));
+        if ty.faces.optical[0].is_none() {
+            return;
+        }
+        let sample = "Vivi office AV";
+        for points in [13., 17., 18., 22., 28., 36., 48.] {
+            for (role, kind) in [
+                (Role::Regular, font::kCTFontSystemFontType),
+                (Role::Lyric, font::kCTFontEmphasizedSystemFontType),
+            ] {
+                let font = font::new_ui_font_for_language(kind, points, None);
+                let mut text = CFMutableAttributedString::new();
+                text.replace_str(&CFString::new(sample), CFRange::init(0, 0));
+                // SAFETY: Core Text exports an immutable attribute key.
+                text.set_attribute(
+                    CFRange::init(0, text.char_len()),
+                    unsafe { kCTFontAttributeName },
+                    &font,
+                );
+                let native = CTLine::new_with_attributed_string(text.as_concrete_TypeRef())
+                    .get_typographic_bounds()
+                    .width;
+                let width = ty.shape(sample, role, points as f32, None).width;
+                assert!(
+                    (f64::from(width) - native).abs() < 0.25,
+                    "{points} pt {role:?}: Rust {width}, Core Text {native}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn apple_ui_font_is_available_without_installing_display() {
         let mut t = super::super::Typography::default();
         let mut system = Installed::default();
