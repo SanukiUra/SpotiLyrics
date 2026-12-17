@@ -232,8 +232,7 @@ fn cover_shadow_is_centered_and_follows_the_rounded_edge() {
     }
 }
 
-#[test]
-fn sample_actual_wipes_and_blur() {
+fn text_probe() -> Option<(g::Device, g::Queue, g::Texture, g::Buffer)> {
     let instance = g::Instance::new(&g::InstanceDescriptor::default());
     let Ok(adapter) =
         pollster::block_on(instance.request_adapter(&g::RequestAdapterOptions::default()))
@@ -243,7 +242,7 @@ fn sample_actual_wipes_and_blur() {
             "GPU test requested but no adapter was found"
         );
         eprintln!("No headless GPU available");
-        return;
+        return None;
     };
     eprintln!("Testing {:?}", adapter.get_info());
     let (device, queue) =
@@ -256,13 +255,68 @@ fn sample_actual_wipes_and_blur() {
         g::TextureFormat::Rgba8Unorm,
         g::TextureUsages::RENDER_ATTACHMENT | g::TextureUsages::COPY_SRC,
     );
-    let view = target.create_view(&Default::default());
     let read = device.create_buffer(&g::BufferDescriptor {
         label: Some("Probe readback"),
         size: BYTES,
         usage: g::BufferUsages::MAP_READ | g::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    Some((device, queue, target, read))
+}
+
+#[test]
+fn stationary_neighbors_survive_moving_wipe() {
+    let Some((device, queue, target, read)) = text_probe() else {
+        return;
+    };
+    let view = target.create_view(&Default::default());
+    let row = Row {
+        text: "MMMM".into(),
+        timing: vec![[0, 4, 0, 10000, 0]],
+        ..Default::default()
+    };
+    let new_text = || Text::new(&device, g::TextureFormat::Rgba8Unorm);
+    let render = |text: &mut Text, ms, sigma| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        drop(draw::begin(&mut encoder, &view, "Clear", false));
+        let mut ctx = draw::Context {
+            device: &device,
+            queue: &queue,
+            encoder: &mut encoder,
+            view: &view,
+            size: [W, H],
+        };
+        let mut labels = [0., 32., 64.].map(|y| {
+            let mut l =
+                Label::new(&row.text, Rect::new(10., y, 232., 32.), 23., 0.4).role(Role::Lyric);
+            l.blur = 2.;
+            l
+        });
+        labels[1].sweep = Sweep::at(&row, ms);
+        labels[1].blur = sigma;
+        text.paint(&mut ctx, &labels, None).unwrap();
+        read_channel(&device, &queue, encoder, &target, &read, 0)
+    };
+    let mut text = new_text();
+    let before = render(&mut text, 1200, 1.);
+    assert_eq!(text.filtered_tiles(), 3);
+    let after = render(&mut text, 8500, 1.);
+    assert_eq!(text.filtered_tiles(), 1);
+    assert_ne!(before, after);
+    assert_eq!(after, render(&mut new_text(), 8500, 1.));
+    assert_eq!(after, render(&mut text, 8500, 1.));
+    assert_eq!(text.filtered_tiles(), 0);
+    let changed = render(&mut text, 9000, 2.5);
+    assert_eq!(text.filtered_tiles(), 3);
+    assert_eq!(changed, render(&mut new_text(), 9000, 2.5));
+}
+
+#[test]
+fn sample_actual_wipes_and_blur() {
+    let Some((device, queue, target, read)) = text_probe() else {
+        return;
+    };
+    let view = target.create_view(&Default::default());
     let mut text = Text::new(&device, g::TextureFormat::Rgba8Unorm);
     eprintln!("Font selection {:?}", text.typography.families());
     let row = Row {

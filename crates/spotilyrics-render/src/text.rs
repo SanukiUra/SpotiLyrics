@@ -641,7 +641,6 @@ impl Text {
             if let (Some(tile), Some(layer)) = (&item.tile, &mut self.layer) {
                 let dim = layer.filter.size;
                 let [sw, sh] = dim.map(|x| x as f32);
-                layer.filter.tile(tile.storage, l.blur, tile.glow);
                 let [left, top, w, h] = ndc(tile.screen, ctx.size);
                 let [x, y, tw, th] = tile.storage;
                 let [a, b, c, d] = item.clip;
@@ -666,7 +665,7 @@ impl Text {
                     origin[0],
                     origin[1],
                 ]);
-                emit(
+                let replayed = emit(
                     &self.atlas,
                     &mut self.ink,
                     item,
@@ -675,6 +674,9 @@ impl Text {
                     [x, y, x + tw, y + th],
                     0.,
                 );
+                layer
+                    .filter
+                    .tile_with_reuse(tile.storage, l.blur, tile.glow, replayed);
             } else {
                 let output = if l.foreground {
                     &mut self.front
@@ -709,6 +711,10 @@ impl Text {
         Ok(())
     }
     #[cfg(test)]
+    pub(crate) fn filtered_tiles(&self) -> usize {
+        self.layer.as_ref().unwrap().filter.filtered_tiles
+    }
+    #[cfg(test)]
     pub(crate) fn replays(&self) -> usize {
         self.regular.replays + self.front.replays + self.ink.replays
     }
@@ -739,9 +745,9 @@ fn emit(
     delta: [f32; 2],
     clip: [f32; 4],
     dx: f32,
-) {
+) -> bool {
     if out.replay(item, size, delta, clip, dx) {
-        return;
+        return true;
     }
     let (label, p) = (item.label, &item.layout);
     let r = label.rect;
@@ -821,6 +827,7 @@ fn emit(
             ],
         )
     }
+    false
 }
 #[cfg(test)]
 mod tests {

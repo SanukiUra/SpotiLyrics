@@ -48,6 +48,9 @@ pub struct Filter {
     passes: [(g::Buffer, g::BindGroup); 2],
     stream: Stream,
     tiles: Vec<[f32; 6]>,
+    dirty: Vec<u32>,
+    #[cfg(test)]
+    pub(crate) filtered_tiles: usize,
     sigmas: Vec<f32>,
     uploaded: Vec<f32>,
     kernels: [Kernel; 16],
@@ -91,6 +94,9 @@ impl Filter {
             passes,
             stream: Stream::new(device),
             tiles: vec![],
+            dirty: vec![],
+            #[cfg(test)]
+            filtered_tiles: 0,
             sigmas: vec![],
             uploaded: vec![],
             kernels: [Kernel::zeroed(); 16],
@@ -140,6 +146,14 @@ impl Filter {
         i as f32
     }
     pub fn tile(&mut self, rect: [f32; 4], sigma: f32, glow: Option<f32>) {
+        self.tile_with_reuse(rect, sigma, glow, false);
+    }
+    /// Reuse is valid only for identical source pixels in the same atlas
+    /// rectangle. A change to the packing or kernel bank invalidates all tiles.
+    pub fn tile_with_reuse(&mut self, rect: [f32; 4], sigma: f32, glow: Option<f32>, reuse: bool) {
+        if !reuse {
+            self.dirty.push(self.tiles.len() as u32);
+        }
         let k = self.kernel(sigma);
         let g = glow.map_or(-1., |v| self.kernel(v));
         self.tiles.push([rect[0], rect[1], rect[2], rect[3], k, g])
@@ -153,10 +167,25 @@ impl Filter {
     ) -> bool {
         let tiles_changed = self.stream.write(device, queue, &self.tiles);
         let coefficients_changed = self.sigmas != self.uploaded;
-        if !input_changed && !tiles_changed && !coefficients_changed {
+        let rebuild = tiles_changed || coefficients_changed;
+        #[cfg(test)]
+        {
+            self.filtered_tiles = 0;
+        }
+        if !rebuild && (!input_changed || self.dirty.is_empty()) {
             self.sigmas.clear();
             self.tiles.clear();
+            self.dirty.clear();
             return false;
+        }
+        let partial = !rebuild && self.dirty.len() < self.tiles.len();
+        #[cfg(test)]
+        {
+            self.filtered_tiles = if partial {
+                self.dirty.len()
+            } else {
+                self.tiles.len()
+            };
         }
         let [w, h] = self.size.map(|x| x as f32);
         for (i, target) in [&self.temp, &self.output].into_iter().enumerate() {
@@ -178,14 +207,29 @@ impl Filter {
                     &bytes[..16 + self.sigmas.len() * size_of::<Kernel>()],
                 );
             }
-            let mut pass = draw::begin(encoder, target, "Separable Gaussian blur", false);
+            // Each tap is clamped to its tile. The second pass only reads
+            // freshly drawn horizontal strips, so only the final image needs
+            // a load when the rest of the lyrics are stationary.
+            let mut pass = draw::begin(
+                encoder,
+                target,
+                "Separable Gaussian blur",
+                partial && i == 1,
+            );
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, group, &[]);
-            self.stream.draw(&mut pass);
+            if partial {
+                for &index in &self.dirty {
+                    self.stream.range(&mut pass, index..index + 1);
+                }
+            } else {
+                self.stream.draw(&mut pass);
+            }
         }
         std::mem::swap(&mut self.sigmas, &mut self.uploaded);
         self.sigmas.clear();
         self.tiles.clear();
+        self.dirty.clear();
         true
     }
 }
