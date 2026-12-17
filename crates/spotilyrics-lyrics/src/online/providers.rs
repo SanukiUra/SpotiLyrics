@@ -690,6 +690,33 @@ mod tests {
     }
 
     #[test]
+    fn speed_edits_and_symbolic_titles_are_distinct_recordings_even_without_a_clock() {
+        let mut q = query("脸红的思春期", "You(=I)");
+        let make = |title: &str| {
+            song(
+                &json!({"title":title,"name":"You(=I)","singer":[{"name":"脸红的思春期"}]}),
+                true,
+            )
+        };
+        assert_eq!(rank(&q, &make("You (=I)")), Grade::Perfect);
+        for title in [
+            "You (=I) (0.8x)",
+            "You (=I) - 1.25×",
+            "You (=I) (0.9 倍速)",
+            "You (=I) [Sped Up]",
+            "You (=I) (Slowed + Reverb)",
+            "You",
+            "You (=U)",
+        ] {
+            assert_eq!(rank(&q, &make(title)), Grade::NoMatch, "{title}");
+        }
+        q.title = "You (=I) (0.8x)".into();
+        assert_eq!(rank(&q, &make("You(=I) (0.8x)")), Grade::Perfect);
+        assert_eq!(rank(&q, &make("You(=I) (1.2x)")), Grade::NoMatch);
+        assert_eq!(rank(&q, &make("You(=I)")), Grade::NoMatch);
+    }
+
+    #[test]
     fn title_normalization_preserves_recording_identity() {
         let mut q = query("少女時代", "ＧＥＥ");
         q.duration = 202_300;

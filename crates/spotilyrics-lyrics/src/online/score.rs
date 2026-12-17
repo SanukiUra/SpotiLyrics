@@ -3,7 +3,7 @@
 use super::{Candidate, Credit, Query};
 use crate::locale::chinese;
 use icu_normalizer::ComposingNormalizer;
-use regex::RegexSet;
+use regex::{Regex, RegexSet};
 use std::{cmp::Reverse, sync::LazyLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -125,7 +125,8 @@ const EDITION_PATTERNS: &[&str] = &[
     r"\b(re[- ]?mix|mix|bootleg|mashup)\b|混音|リミックス",
     r"\b(acoustic|unplugged)\b|不插电|アコースティック",
     r"\bcover(ed)?\b|翻唱|翻自|カバー",
-    r"\b(sped up|slowed|nightcore)\b|加速版|降速版",
+    r"\b(sped[- ]?up|speed up|nightcore)\b|加速版",
+    r"\b(slowed|slow version)\b|降速版|慢速版",
     r"\b(radio edit|short ver|short version|tv size|demo)\b|片段|试听版",
     r"\b(japanese|jpn)\b|日语版|日文版|日本語",
     r"\b(korean|kor)\b|韩语版|韩文版|韓国語",
@@ -135,14 +136,29 @@ const EDITION_PATTERNS: &[&str] = &[
     r"\b(re[- ]?recorded|(?:19|20)\d{2}\s*(?:ver|version))\b|重录|再录",
 ];
 static EDITIONS: LazyLock<RegexSet> = LazyLock::new(|| RegexSet::new(EDITION_PATTERNS).unwrap());
-fn edition(s: &str) -> u32 {
+fn edition(s: &str) -> (u32, Option<&str>, Option<&str>) {
+    // A speed label identifies an edit even when the provider also lists
+    // the original title as an alias. Different rates cannot share a clock.
+    static SPEED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[\s(])([0-9]+(?:\.[0-9]+)?)\s*(?:x\b|×|倍速?)").unwrap()
+    });
+    let speed = SPEED.captures(s).and_then(|c| c.get(1)).map(|m| m.as_str());
+    // A mathematical expression inside a title is part of its name. Never
+    // drop it as though it were a localized subtitle or performer credit.
+    let expression = s
+        .split('(')
+        .skip(1)
+        .filter_map(|v| v.split_once(')'))
+        .map(|(part, _)| part)
+        .find(|part| part.contains(['=', '≠', '≤', '≥']));
     let tail = s.find('(').into_iter().chain(s.find(" - ")).min();
-    tail.map_or(0, |i| {
+    let flags = tail.map_or(0, |i| {
         EDITIONS
             .matches(&s[i..])
             .into_iter()
             .fold(0, |flags, j| flags | (1 << j))
-    })
+    });
+    (flags, speed, expression)
 }
 fn pieces(s: &str) -> impl Iterator<Item = &str> {
     s.split(['(', ')', '、', '|'])
