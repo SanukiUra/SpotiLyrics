@@ -397,6 +397,7 @@ struct Layer {
     group: g::BindGroup,
 }
 pub struct Text {
+    pub(crate) scrolling: bool,
     pub typography: Typography,
     atlas: Atlas,
     regular: LayoutPass,
@@ -428,6 +429,7 @@ impl Text {
         );
         Self {
             typography: Typography::default(),
+            scrolling: false,
             atlas,
             regular,
             front,
@@ -446,6 +448,7 @@ impl Text {
         labels: &'a [Label<'a>],
         canvas: Option<&g::Texture>,
     ) -> Result<(Vec<Prepared<'a>>, [f32; 2]), String> {
+        self.scrolling = false;
         let mut items = Vec::new();
         let mut width = 0u32;
         let mut height = 0u32;
@@ -505,6 +508,7 @@ impl Text {
                 && !is_lyric
                 && layout.width > r.w
             {
+                self.scrolling |= layout.width.round() > r.w.round();
                 let dx = spotilyrics_anim::marquee(
                     layout.width.into(),
                     r.w.into(),

@@ -94,6 +94,20 @@ pub struct Chrome {
     toast: Option<(Instant, String)>,
 }
 impl Chrome {
+    pub(super) fn next_update(&self, time: f64) -> super::Repaint {
+        let mut next = super::Repaint::Idle;
+        if let Some((when, _)) = &self.toast {
+            // The final quarter second of the toast fades out.
+            next = super::Repaint::after(
+                std::time::Duration::from_millis(2550).saturating_sub(when.elapsed()),
+            );
+        }
+        if self.editing() {
+            let blink = std::time::Duration::from_secs_f64(0.5 - time.rem_euclid(0.5));
+            next = next.min(super::Repaint::after(blink));
+        }
+        next
+    }
     pub fn message(&mut self, text: impl Into<String>) {
         self.toast = Some((Instant::now(), text.into()));
     }

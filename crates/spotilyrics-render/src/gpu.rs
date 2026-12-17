@@ -41,6 +41,7 @@ pub struct Renderer {
     shapes: Vec<super::Shape>,
     config: g::SurfaceConfiguration,
     presented: u64,
+    needs_frame: bool,
     queue: g::Queue,
     device: g::Device,
     output: Output,
@@ -299,6 +300,7 @@ impl Renderer {
             quads: vec![],
             shapes: vec![],
             presented: 0,
+            needs_frame: true,
             cover_panel: None,
             text,
         })
@@ -307,6 +309,7 @@ impl Renderer {
         &mut self.text.typography
     }
     pub fn artwork(&mut self, pixels: &[u8]) {
+        self.background.artwork_rendered = false;
         if let Some(panel) = &mut self.cover_panel {
             panel.invalidate();
         }
@@ -361,7 +364,13 @@ impl Renderer {
     pub fn presented(&self) -> u64 {
         self.presented
     }
+    /// True while a surface retry, an overflowing marquee, a material
+    /// animation or an artwork crossfade still needs a presentation.
+    pub fn needs_frame(&self) -> bool {
+        self.needs_frame
+    }
     pub fn draw(&mut self, scene: &Scene<'_>, pre_present: impl FnOnce()) -> Result<(), String> {
+        self.needs_frame = true;
         let (width, height) = (self.config.width, self.config.height);
         let (frame, view) = match &mut self.output {
             Output::Surface(surface) => match surface.get_current_texture() {
@@ -464,6 +473,8 @@ impl Renderer {
             }
         }
         self.presented = self.presented.wrapping_add(1);
+        self.needs_frame =
+            self.text.scrolling || (!scene.transparent && !self.background.artwork_rendered);
         Ok(())
     }
 }

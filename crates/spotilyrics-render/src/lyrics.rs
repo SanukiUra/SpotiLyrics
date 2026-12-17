@@ -265,6 +265,22 @@ impl LyricsView {
     pub fn browsing(&self) -> bool {
         self.browse.is_some()
     }
+    /// Presentation-time work still due while the playback clock is stopped.
+    /// A stationary browse needs exactly one wakeup to begin its return.
+    pub fn next_update(&self, time: f64) -> Option<std::time::Duration> {
+        self.last_ms?;
+        let t = self.transition;
+        let follow_ms = if t.advanced {
+            Spring::line(t.gap).settle_ms() + 9 * 50
+        } else {
+            580 + 9 * 42
+        };
+        if t.elapsed(time) < follow_ms.max(Spring::VOCALS_IN.settle_ms()) as f64 {
+            return Some(std::time::Duration::ZERO);
+        }
+        self.browse
+            .map(|b| std::time::Duration::from_secs_f64((b.release_at - time).max(0.)))
+    }
     pub fn follow(&mut self, time: f64) {
         if let Some(browse) = &mut self.browse {
             browse.release_at = browse.release_at.min(time);
@@ -700,6 +716,23 @@ impl LyricsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paused_browsing_sleeps_then_runs_the_return_spring() {
+        use std::time::Duration;
+        let mut view = LyricsView::default();
+        assert_eq!(view.next_update(0.), None);
+        view.last_ms = Some(1000);
+        assert_eq!(view.next_update(0.1), Some(Duration::ZERO));
+        assert_eq!(view.next_update(3.), None);
+        view.browse = Some(Browse {
+            offset: 80.,
+            release_at: 6.5,
+        });
+        assert_eq!(view.next_update(3.), Some(Duration::from_millis(3500)));
+        assert_eq!(view.next_update(6.51), Some(Duration::ZERO));
+        view.follow(4.);
+        assert_eq!(view.next_update(4.), Some(Duration::ZERO));
+    }
     fn bridge() -> Sheet {
         Sheet {
             rows: vec![

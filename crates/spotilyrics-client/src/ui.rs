@@ -10,7 +10,36 @@ use spotilyrics_render::{
     Label, Paint, Rect, Role, Scene, Typography,
     lyrics::{LyricsStyle, LyricsView, Viewport},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Hosts keep separate deadlines for the player and the floating surface.
+/// Earlier work sorts first. A deadline never slides on unrelated OS events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Repaint {
+    #[default]
+    Now,
+    At(Instant),
+    Idle,
+}
+impl Repaint {
+    pub fn after(delay: Duration) -> Self {
+        if delay.is_zero() {
+            Self::Now
+        } else {
+            Self::At(Instant::now() + delay)
+        }
+    }
+    pub fn due(self, now: Instant) -> bool {
+        self <= Self::At(now)
+    }
+    pub fn animated(playing: bool, render_pending: bool) -> Self {
+        if playing || render_pending {
+            Self::Now
+        } else {
+            Self::Idle
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Target {
@@ -58,6 +87,28 @@ fn fraction(x: f32, rect: Rect, duration: u64) -> u64 {
     (((x - rect.x) / rect.w).clamp(0., 1.) as f64 * duration as f64).round() as u64
 }
 impl Ui {
+    pub fn repaint(&self, playing: bool, render_pending: bool, time: f64) -> Repaint {
+        if playing
+            || render_pending
+            || self.press.is_some_and(|p| {
+                p.time.elapsed() < Duration::from_millis(Spring::PRESS.settle_ms())
+            })
+            || self.release.is_some_and(|(_, at, _)| {
+                at.elapsed() < Duration::from_millis(Spring::RELEASE.settle_ms())
+            })
+        {
+            return Repaint::Now;
+        }
+        let lyrics = self
+            .lyrics
+            .next_update(time)
+            .map_or(Repaint::Idle, Repaint::after);
+        if self.clean && self.chrome.panel == Panel::Closed {
+            lyrics
+        } else {
+            lyrics.min(self.chrome.next_update(time))
+        }
+    }
     /// A drag updates the floating surface without persisting hundreds of
     /// intermediate settings. Cancel restores the last committed appearance.
     pub fn overlay_preview(&self) -> std::borrow::Cow<'_, Prefs> {
@@ -545,6 +596,22 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paused_frames_only_wake_for_visible_changes() {
+        let mut ui = Ui::default();
+        assert_eq!(ui.repaint(false, false, 5.), Repaint::Idle);
+        assert_eq!(ui.repaint(true, false, 5.), Repaint::Now);
+        assert_eq!(ui.repaint(false, true, 5.), Repaint::Now);
+        ui.chrome.message("Saved");
+        let now = Instant::now();
+        let toast = ui.repaint(false, false, 5.);
+        assert!(!toast.due(now));
+        assert!(toast.due(now + Duration::from_secs(3)));
+        ui.chrome.panel = Panel::Search;
+        let cursor = ui.repaint(false, false, 5.25);
+        assert!(cursor < toast);
+        assert!(cursor.due(now + Duration::from_millis(500)));
+    }
     fn cover(dx: f32, dy: f32) -> Option<Intent> {
         let mut ui = Ui {
             pointer: (150., 150.),

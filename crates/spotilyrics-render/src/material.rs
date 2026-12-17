@@ -66,7 +66,7 @@ pub struct Background {
     pub pyramid: super::pyramid::Pyramid,
     pub changed: Option<Instant>,
     pub initialized: bool,
-    artwork_rendered: bool,
+    pub(super) artwork_rendered: bool,
 }
 fn dimensions([w, h]: [u32; 2], m: Material) -> [u32; 2] {
     if m.artwork_only {
@@ -164,6 +164,7 @@ impl Background {
         let [w, h] = ctx.size.map(|x| x as f32);
         let size = dimensions(ctx.size, m);
         if size != self.filter.size {
+            self.artwork_rendered = false;
             self.filter.resize(ctx.device, size);
             self.surface = draw::group(
                 ctx.device,
