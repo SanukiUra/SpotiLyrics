@@ -1,6 +1,6 @@
 //! Ask Fontconfig for the actual file and face, including user substitutions.
 //! Never run fc-match in the render loop.
-use super::{NativeFace, Weight, fontdb};
+use super::{NativeFace, SfPro, Weight, fontdb};
 use fontconfig::{
     CharSet, FC_FAMILY, FC_WEIGHT, FC_WEIGHT_BOLD, FC_WEIGHT_MEDIUM, FC_WEIGHT_REGULAR, Fontconfig,
     Pattern,
@@ -45,15 +45,13 @@ pub(super) fn database() -> Option<(String, fontdb::Database)> {
     Some((locale, db))
 }
 
-pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeFace> {
+pub(super) fn select(text: &str, weight: Weight, sf: Option<SfPro>) -> Option<NativeFace> {
     let fc = FC.as_ref()?;
     let mut pattern = Pattern::new(fc).ok()?;
-    if use_sf {
-        // Use the real name in Fontconfig rules, never the private shaper alias.
-        pattern.add_string(FC_FAMILY, c"SF Pro Display").ok()?;
-    } else {
-        pattern.add_string(FC_FAMILY, c"sans-serif").ok()?;
-    }
+    // Fontconfig substitutions are keyed by the actual base family.
+    pattern
+        .add_string(FC_FAMILY, sf.map_or(c"sans-serif", SfPro::native_name))
+        .ok()?;
     pattern
         .add_integer(
             FC_WEIGHT,

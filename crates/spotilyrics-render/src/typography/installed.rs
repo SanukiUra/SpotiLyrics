@@ -6,8 +6,43 @@ use unicode_script::{Script, UnicodeScript};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct FontAvailability {
-    pub sf_pro_display: bool,
+    pub sf_pro: Option<SfPro>,
     pub pingfang: bool,
+}
+
+/// Ordered by preference. The Apple UI face is accepted only via Core Text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SfPro {
+    Display,
+    Standard,
+    Text,
+    System,
+    Rounded,
+}
+impl SfPro {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Display => "SF Pro Display",
+            Self::Standard => "SF Pro",
+            Self::Text => "SF Pro Text",
+            Self::System => "SF Pro（系统）",
+            Self::Rounded => "SF Pro Rounded",
+        }
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(super) fn native_name(self) -> &'static std::ffi::CStr {
+        match self {
+            Self::Display => c"SF Pro Display",
+            Self::Standard | Self::System => c"SF Pro",
+            Self::Text => c"SF Pro Text",
+            Self::Rounded => c"SF Pro Rounded",
+        }
+    }
+}
+impl FontAvailability {
+    pub fn western_label(self) -> &'static str {
+        self.sf_pro.map_or("SF Pro", SfPro::label)
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +54,7 @@ pub struct FontOptions {
 impl FontOptions {
     pub fn effective(self, available: FontAvailability) -> Self {
         Self {
-            system_western: self.system_western || !available.sf_pro_display,
+            system_western: self.system_western || available.sf_pro.is_none(),
             system_cjk: self.system_cjk || !available.pingfang,
             traditional: self.traditional && !self.system_cjk && available.pingfang,
         }
@@ -28,7 +63,7 @@ impl FontOptions {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
-    Display,
+    Western(SfPro),
     PingFang(&'static str),
 }
 fn family(name: &str) -> Option<Family> {
@@ -71,8 +106,12 @@ fn family(name: &str) -> Option<Family> {
     ] {
         key = key.strip_suffix(suffix).unwrap_or(key);
     }
-    if key == "sfprodisplay" {
-        return Some(Family::Display);
+    match key {
+        "sfprodisplay" => return Some(Family::Western(SfPro::Display)),
+        "sfpro" => return Some(Family::Western(SfPro::Standard)),
+        "sfprotext" => return Some(Family::Western(SfPro::Text)),
+        "sfprorounded" => return Some(Family::Western(SfPro::Rounded)),
+        _ => {}
     }
     let suffix = ["pingfang", "苹方", "蘋方"]
         .into_iter()
@@ -115,12 +154,9 @@ struct Candidate {
 }
 impl Candidate {
     fn read(db: &fontdb::Database, face: &fontdb::FaceInfo) -> Option<Self> {
-        let family = face
-            .families
-            .iter()
-            .find_map(|(name, _)| family(name))
-            .or_else(|| family(&face.post_script_name))?;
-        let probe = if family == Family::Display {
+        let family = family(&face.post_script_name)
+            .or_else(|| face.families.iter().find_map(|(name, _)| family(name)))?;
+        let probe = if matches!(family, Family::Western(_)) {
             "Aa"
         } else {
             "中文"
@@ -132,7 +168,7 @@ impl Candidate {
         })??;
         // A number of installed SF Pro Display Bold cuts share OS/2
         // weight 600 with Semibold. Prefer the named Bold cut at 700.
-        let weight = if family == Family::Display
+        let weight = if family == Family::Western(SfPro::Display)
             && face
                 .post_script_name
                 .eq_ignore_ascii_case("SFProDisplay-Bold")
@@ -164,6 +200,7 @@ type Cuts = [Option<fontdb::ID>; 3];
 type RegionalCuts = [Vec<fontdb::ID>; 3];
 #[derive(Default)]
 pub(super) struct Installed {
+    pub sf_pro: Option<SfPro>,
     pub western: Cuts,
     pub simplified: RegionalCuts,
     pub traditional: RegionalCuts,
@@ -172,10 +209,20 @@ impl Installed {
     pub fn detect(fonts: &FontSystem) -> Self {
         let db = fonts.db();
         let candidates: Vec<_> = db.faces().filter_map(|f| Candidate::read(db, f)).collect();
+        // Select one family for all weights. Avoid an italic-only install
+        // displacing an upright Text or variable family.
+        let sf_pro = candidates
+            .iter()
+            .filter_map(|c| match c.family {
+                Family::Western(sf) => Some((c.slanted, sf)),
+                Family::PingFang(_) => None,
+            })
+            .min()
+            .map(|(_, sf)| sf);
         let western = WEIGHTS.map(|w| {
             candidates
                 .iter()
-                .filter(|c| c.family == Family::Display)
+                .filter(|c| Some(c.family) == sf_pro.map(Family::Western))
                 .min_by_key(|c| c.distance(w))
                 .map(|c| c.id)
         });
@@ -209,6 +256,7 @@ impl Installed {
             })
         };
         Self {
+            sf_pro,
             western,
             simplified: eastern(&["sc", "", "tc", "hk"]),
             traditional: eastern(&["tc", "hk", "mo", "", "sc"]),
@@ -216,7 +264,7 @@ impl Installed {
     }
     pub fn available(&self) -> FontAvailability {
         FontAvailability {
-            sf_pro_display: self.western[0].is_some(),
+            sf_pro: self.sf_pro,
             pingfang: !self.simplified[0].is_empty(),
         }
     }
@@ -233,7 +281,16 @@ mod tests {
             "SF Pro Display Thin Italic",
             "SFProDisplay_VF",
         ] {
-            assert_eq!(family(alias), Some(Family::Display));
+            assert_eq!(family(alias), Some(Family::Western(SfPro::Display)));
+        }
+        for (alias, sf) in [
+            ("SF Pro", SfPro::Standard),
+            (".SFPro-Regular", SfPro::Standard),
+            ("SF Pro Text", SfPro::Text),
+            ("SFProText-SemiboldItalic", SfPro::Text),
+            ("SF Pro Rounded Medium", SfPro::Rounded),
+        ] {
+            assert_eq!(family(alias), Some(Family::Western(sf)));
         }
         assert_eq!(family("蘋方UI-繁"), Some(Family::PingFang("tc")));
         assert_eq!(family("PingFangHK-Semibold"), Some(Family::PingFang("hk")));
@@ -241,8 +298,10 @@ mod tests {
             assert_eq!(family(alias), Some(Family::PingFang("sc")));
         }
         for name in [
-            "SF Pro Text",
-            "SF Pro",
+            "SF Mono",
+            "SF Compact Display",
+            ".SFNS-Regular",
+            "SF Pro Substitute",
             "PingFang Substitute",
             "sans-serif",
             "Noto Sans CJK SC",
@@ -258,14 +317,16 @@ mod tests {
     }
     #[test]
     fn independent_absence_preserves_saved_choices() {
-        for sf_pro_display in [false, true] {
+        for sf_pro in [
+            None,
+            Some(SfPro::Display),
+            Some(SfPro::Text),
+            Some(SfPro::System),
+        ] {
             for pingfang in [false, true] {
-                let found = FontAvailability {
-                    sf_pro_display,
-                    pingfang,
-                };
+                let found = FontAvailability { sf_pro, pingfang };
                 let defaults = FontOptions::default().effective(found);
-                assert_eq!(defaults.system_western, !sf_pro_display);
+                assert_eq!(defaults.system_western, sf_pro.is_none());
                 assert_eq!(defaults.system_cjk, !pingfang);
                 let explicit = FontOptions {
                     system_western: true,

@@ -1,6 +1,6 @@
 //! NDK font matching follows the device's font customization, locale list
 //! and system fallback XML. Available on every supported device (API 29+).
-use super::{NativeFace, Weight};
+use super::{NativeFace, SfPro, Weight};
 use std::{
     cell::RefCell,
     ffi::OsStr,
@@ -30,7 +30,7 @@ thread_local! {static LOCALES:RefCell<Option<CString>>=const {RefCell::new(None)
 pub fn set_android_font_locales(tags: &str) {
     LOCALES.with_borrow_mut(|value| *value = CString::new(tags).ok().filter(|v| !v.is_empty()));
 }
-pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeFace> {
+pub(super) fn select(text: &str, weight: Weight, sf: Option<SfPro>) -> Option<NativeFace> {
     let units: Vec<_> = text.encode_utf16().collect();
     let len = u32::try_from(units.len()).ok().filter(|&n| n != 0)?;
     // SAFETY: the matcher lives only for this call. Strings remain alive
@@ -47,12 +47,7 @@ pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeF
             }
             AFontMatcher_match(
                 matcher,
-                if use_sf {
-                    c"SF Pro Display"
-                } else {
-                    c"sans-serif"
-                }
-                .as_ptr(),
+                sf.map_or(c"sans-serif", SfPro::native_name).as_ptr(),
                 units.as_ptr(),
                 len,
                 ptr::null_mut(),

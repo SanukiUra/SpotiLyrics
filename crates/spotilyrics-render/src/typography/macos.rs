@@ -1,6 +1,6 @@
 //! Let Core Text choose the language-sensitive cascade for the same SF
 //! font used to shape the Latin run, including user-installed fonts.
-use super::{FontSystem, NativeFace, WEIGHTS, Weight, fontdb, slot, weight_axis};
+use super::{FontSystem, Installed, NativeFace, SfPro, WEIGHTS, Weight, fontdb, slot, weight_axis};
 use core_foundation::{
     base::{CFRange, TCFType},
     string::{CFString, CFStringRef},
@@ -16,19 +16,51 @@ thread_local! {
                    else {font::kCTFontSystemFontType};
         font::new_ui_font_for_language(kind, 16., None)
     });
-    static DISPLAY: [Option<CTFont>; 3] = ["SFProDisplay-Regular", "SFProDisplay-Medium", "SFProDisplay-Bold"]
-        .map(|name| font::new_from_name(name, 16.).ok());
 }
-pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeFace> {
+/// The built-in SF Pro is a private UI face on recent macOS releases.
+/// Query the UI font instead of trying to open private PostScript names.
+/// A substitute returned for an unavailable named font is not evidence.
+pub(super) fn use_native_sf(fonts: &mut FontSystem, installed: &mut Installed) {
+    if installed.sf_pro.is_some_and(|sf| sf < SfPro::System) {
+        return;
+    }
+    let mut cuts = [None; 3];
+    for (cut, weight) in cuts.iter_mut().zip(WEIGHTS) {
+        let Some(key) = select("A", weight, None) else {
+            return;
+        };
+        let name = key.postscript.trim_start_matches('.');
+        let is_sf = [
+            "SFNS-",
+            "SFNSDisplay-",
+            "SFNSText-",
+            "SFPro-",
+            "SFProDisplay-",
+            "SFProText-",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix));
+        if !is_sf {
+            return;
+        }
+        let Some(id) = key.resolve(fonts) else { return };
+        let Some(font) = fonts.get_font(id) else {
+            return;
+        };
+        let cmap = font.as_swash().charmap();
+        if cmap.map('A') == 0 || cmap.map('a') == 0 {
+            return;
+        }
+        *cut = Some(id);
+    }
+    installed.western = cuts;
+    installed.sf_pro = Some(SfPro::System);
+}
+pub(super) fn select(text: &str, weight: Weight, sf: Option<SfPro>) -> Option<NativeFace> {
     let s = CFString::new(text);
-    let base = DISPLAY
-        .with(|fonts| {
-            if use_sf {
-                fonts[slot(weight)].clone()
-            } else {
-                None
-            }
-        })
+    let base = sf
+        .filter(|sf| *sf != SfPro::System)
+        .and_then(|family| font::new_from_name(family.label(), 16.).ok())
         .unwrap_or_else(|| SYSTEM.with(|fonts| fonts[slot(weight)].clone()));
     // SAFETY: both borrowed Core Foundation objects live through the call,
     // the range is in UTF-16 units, and Create transfers ownership.
@@ -82,11 +114,22 @@ mod tests {
     fn system_ui_cuts_resolve_to_the_native_face_before_shaping() {
         let mut t = super::super::Typography::default();
         for weight in WEIGHTS {
-            let wanted = select("V", weight, false).unwrap();
+            let wanted = select("V", weight, None).unwrap();
             let id = wanted
                 .resolve(&mut t.fonts)
                 .expect("missing native system UI instance");
             assert!(!t.fonts.db().face(id).unwrap().monospaced);
         }
+    }
+    #[test]
+    fn apple_ui_font_is_available_without_installing_display() {
+        let mut t = super::super::Typography::default();
+        let mut system = Installed::default();
+        use_native_sf(&mut t.fonts, &mut system);
+        assert_eq!(system.available().sf_pro, Some(SfPro::System));
+        for id in system.western {
+            assert!(t.fonts.get_font(id.unwrap()).is_some());
+        }
+        assert!(t.available().sf_pro.is_some());
     }
 }

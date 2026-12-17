@@ -1,6 +1,6 @@
 //! DirectWrite maps a UTF-16 grapheme using the user's locale and installed
 //! fallback collection. Keep the analysis text alive for the entire call.
-use super::{NativeFace, Weight};
+use super::{NativeFace, SfPro, Weight};
 use std::ptr::null_mut;
 use windows::{
     Win32::{Foundation::BOOL, Globalization::GetUserDefaultLocaleName, Graphics::DirectWrite::*},
@@ -68,7 +68,7 @@ thread_local! {
         unsafe{DWriteCreateFactory::<IDWriteFactory2>(DWRITE_FACTORY_TYPE_SHARED).and_then(|f|f.GetSystemFontFallback()).ok()}
     };
 }
-pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeFace> {
+pub(super) fn select(text: &str, weight: Weight, sf: Option<SfPro>) -> Option<NativeFace> {
     let fallback = FALLBACK.with(Clone::clone)?;
     let text: Vec<u16> = text.encode_utf16().collect();
     let n = u32::try_from(text.len()).ok()?;
@@ -85,10 +85,12 @@ pub(super) fn select(text: &str, weight: Weight, use_sf: bool) -> Option<NativeF
                 0,
                 n,
                 None::<&IDWriteFontCollection>,
-                if use_sf {
-                    w!("SF Pro Display")
-                } else {
-                    w!("Segoe UI")
+                match sf {
+                    Some(SfPro::Display) => w!("SF Pro Display"),
+                    Some(SfPro::Standard | SfPro::System) => w!("SF Pro"),
+                    Some(SfPro::Text) => w!("SF Pro Text"),
+                    Some(SfPro::Rounded) => w!("SF Pro Rounded"),
+                    None => w!("Segoe UI"),
                 },
                 DWRITE_FONT_WEIGHT(weight.0.into()),
                 DWRITE_FONT_STYLE_NORMAL,

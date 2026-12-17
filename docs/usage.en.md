@@ -44,7 +44,7 @@ Settings and cached matches live in XDG configuration and cache directories on L
 
 ## Appearance
 
-Select Latin and CJK fonts independently. If the system lacks SF Pro Display or PingFang, the corresponding option is disabled. Choose 系统字体 for system fallback. Restart after installing a new font.
+Choose Latin and CJK fonts independently. SpotiLyrics prefers SF Pro Display and also supports SF Pro, SF Pro Text and SF Pro Rounded. On macOS it can use the built-in SF Pro. The settings panel shows the detected family and disables unavailable options. CJK text uses PingFang when available. Choose 系统字体 for system fallback. Fonts are never bundled or downloaded. Restart after installing a new font.
 
 Drag the floating lyrics to move them. Right-click on desktop or double-tap on Android to close. With click-through enabled, use the main window instead. The two background modes retain independent settings.
 

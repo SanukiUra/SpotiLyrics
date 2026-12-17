@@ -21,7 +21,7 @@ pub use gpu::{Graphics, Renderer};
 pub use text::{Label, Sweep};
 #[cfg(target_os = "android")]
 pub use typography::set_android_font_locales;
-pub use typography::{FontAvailability, FontOptions, Role, Typography};
+pub use typography::{FontAvailability, FontOptions, Role, SfPro, Typography};
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,

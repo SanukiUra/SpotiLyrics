@@ -15,12 +15,14 @@ os.environ['WINIT_X11_SCALE_FACTOR'] = '1'
 base = Path(os.environ['XDG_RUNTIME_DIR'])/'font-tests'
 base.mkdir()
 installed = sp.check_output(['fc-list','-f','%{file}\\t%{family}\\n'], text=True)
-sources = {'system': set(), 'sf': set(), 'pf': set()}
+variants = {'sfprodisplay': 'SF Pro Display', 'sfpro': 'SF Pro',
+            'sfprotext': 'SF Pro Text', 'sfprorounded': 'SF Pro Rounded'}
+sources = {k: set() for k in ('system', 'pf', *variants)}
 for line in installed.splitlines():
     path, _, family = line.partition('\t')
     name = family.lower().replace(' ', '').lstrip('.')
-    if name.startswith('sfprodisplay'):
-        sources['sf'].add(path)
+    if name.split(',')[0] in variants:
+        sources[name.split(',')[0]].add(path)
     elif name.startswith(('pingfang', '苹方', '蘋方')):
         sources['pf'].add(path)
     elif name.split(',')[0] in ('dejavusans', 'notosanscjksc', 'notosanscjkkr', 'notosanscjkjp',
@@ -40,16 +42,18 @@ def wait(proc, check):
         time.sleep(.05)
     raise TimeoutError(check)
 
-def profile(sf, pf, single=False):
+def profile(sf, pf, single=False, only=None):
     tag = f'fonts-{int(sf)}{int(pf)}' + ('-single' if single else '')
+    families = [only] if only else [k for k in variants if sources[k]]
+    if only:
+        tag += '-' + only
     folder = base/tag
     fonts = folder/'fonts'
     fonts.mkdir(parents=True)
     paths = set(sources['system'])
-    for active, kind in [(sf,'sf'),(pf,'pf')]:
-        if active:
-            ordered = sorted(sources[kind])
-            paths.update(ordered[:1] if single else ordered)
+    for kind in (families if sf else []) + (['pf'] if pf else []):
+        ordered = sorted(sources[kind])
+        paths.update(ordered[:1] if single else ordered)
     for i, path in enumerate(sorted(paths)):
         (fonts/(str(i)+Path(path).suffix)).symlink_to(path)
     conf = folder/'fonts.conf'
@@ -65,10 +69,11 @@ def profile(sf, pf, single=False):
         return sp.check_output([APP,'--fonts'],env=env, text=True)
     names = diag()
     (OUT/(tag+'.txt')).write_text(names)
-    assert ('SF Pro Display   已选用' in names) == sf, names
+    if sf:
+        assert names.startswith(variants[families[0]] + '   已选用'), names
+        assert families[0] in names.splitlines()[2].lower().replace(' ',''), names
     assert ('PingFang   已选用' in names) == pf, names
     assert names.count('系统检测不到该字体') == 2-int(sf)-int(pf)
-    if sf: assert 'sfprodisplay' in names.splitlines()[2].lower().replace(' ',''), names
     if pf: assert 'pingfang' in names.splitlines()[3].lower().replace(' ',''), names
     def settings():
         return json.loads(config.read_text())
@@ -123,11 +128,14 @@ def profile(sf, pf, single=False):
             proc.terminate()
             proc.wait(timeout=8)
 
+installed = [k for k in variants if sources[k]]
 for west in [False,True]:
     for east in [False,True]:
-        if (west and not sources['sf']) or (east and not sources['pf']):
+        if (west and not installed) or (east and not sources['pf']):
             print('Skipping optional fonts absent from this system:',west,east)
             continue
         profile(west,east)
-if sources['sf']:
-    profile(True, bool(sources['pf']), single=True)
+if installed:
+    profile(True, bool(sources['pf']), single=True, only=installed[0])
+    for variant in installed:
+        profile(True, False, only=variant)

@@ -117,7 +117,7 @@ struct Key {
 }
 mod installed;
 use installed::Installed;
-pub use installed::{FontAvailability, FontOptions};
+pub use installed::{FontAvailability, FontOptions, SfPro};
 
 #[cfg_attr(target_os = "linux", path = "typography/linux.rs")]
 #[cfg_attr(target_os = "android", path = "typography/android.rs")]
@@ -221,6 +221,8 @@ impl Faces {
             installed: Installed::detect(fonts),
             ..Self::default()
         };
+        #[cfg(target_os = "macos")]
+        system::use_native_sf(fonts, &mut faces.installed);
         let options = FontOptions::default().effective(faces.installed.available());
         faces.configure(fonts, options);
         faces
@@ -267,7 +269,11 @@ impl Faces {
         cluster: &str,
         weight: Weight,
     ) -> Option<fontdb::ID> {
-        let key = system::select(cluster, weight, !self.options.system_western)?;
+        let family = self
+            .installed
+            .sf_pro
+            .filter(|_| !self.options.system_western);
+        let key = system::select(cluster, weight, family)?;
         if let Some(id) = self.resolved.get(&key) {
             return *id;
         }
@@ -441,8 +447,12 @@ impl Typography {
         };
         let mut rows = vec![
             format!(
-                "SF Pro Display   {}",
-                status(available.sf_pro_display, self.faces.options.system_western)
+                "{}   {}",
+                available.western_label(),
+                status(
+                    available.sf_pro.is_some(),
+                    self.faces.options.system_western
+                )
             ),
             format!(
                 "PingFang   {}",
@@ -642,7 +652,7 @@ mod tests {
             traditional: false,
         };
         let changed = ty.configure(system);
-        assert_eq!(changed, available.sf_pro_display || available.pingfang);
+        assert_eq!(changed, available.sf_pro.is_some() || available.pingfang);
         assert_eq!(
             changed,
             !Arc::ptr_eq(&p, &ty.shape("Vivi", Role::Lyric, 48., None))

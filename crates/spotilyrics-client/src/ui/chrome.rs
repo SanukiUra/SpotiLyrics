@@ -512,8 +512,8 @@ impl Ui {
         let options = [
             (
                 "西文字体",
-                "SF Pro Display",
-                found.sf_pro_display,
+                found.western_label(),
+                found.sf_pro.is_some(),
                 selected.system_western,
             ),
             (
@@ -1104,17 +1104,21 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spotilyrics_render::FontAvailability;
+    use spotilyrics_render::{FontAvailability, SfPro};
     #[test]
     fn unavailable_font_options_are_dimmed_and_inert_for_every_profile() {
-        for sf_pro_display in [false, true] {
+        for sf_pro in [
+            None,
+            Some(SfPro::Display),
+            Some(SfPro::Text),
+            Some(SfPro::Standard),
+            Some(SfPro::System),
+            Some(SfPro::Rounded),
+        ] {
             for pingfang in [false, true] {
                 let mut ui = Ui::default();
                 ui.chrome.tab = 3;
-                ui.chrome.fonts = FontAvailability {
-                    sf_pro_display,
-                    pingfang,
-                };
+                ui.chrome.fonts = FontAvailability { sf_pro, pingfang };
                 let mut scene = Scene::default();
                 ui.settings(&mut scene, Rect::new(0., 0., 376., 449.), 1.);
                 let hints: Vec<_> = scene
@@ -1124,12 +1128,12 @@ mod tests {
                     .collect();
                 assert_eq!(
                     hints.len(),
-                    usize::from(!sf_pro_display) + usize::from(!pingfang)
+                    usize::from(sf_pro.is_none()) + usize::from(!pingfang)
                 );
                 for (title, installed, change) in [
                     (
-                        "SF Pro Display",
-                        sf_pro_display,
+                        ui.chrome.fonts.western_label(),
+                        sf_pro.is_some(),
                         Change::SystemWestern(false),
                     ),
                     ("PingFang", pingfang, Change::SystemCjk(false)),
