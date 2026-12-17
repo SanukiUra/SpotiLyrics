@@ -2,10 +2,12 @@
 //! needed by this layer. Hosts run it on a worker, never in the render loop.
 mod cache;
 mod providers;
+mod quality;
 mod score;
 mod search;
 pub(crate) mod standard;
 use crate::locale;
+use quality::Rank;
 pub use score::Grade;
 use serde::{Deserialize, Serialize};
 use spotilyrics_core::{Sheet, Track};
@@ -260,14 +262,14 @@ impl Library {
         if self.mode == Mode::Offline {
             return Err("离线模式".into());
         }
-        let sheet = self.fetch(hit)?;
+        self.cancel.check()?;
+        let sheet = Self::fetch(&providers::Http::new(self.cancel.clone())?, hit)?;
         self.cancel.check()?;
         self.save(query, &sheet, true);
         Ok(Loaded::new(sheet, query, false))
     }
-    fn fetch(&self, hit: &Candidate) -> Response<Sheet> {
-        self.cancel.check()?;
-        let mut sheet = providers::Http::new(self.cancel.clone())?.fetch(hit)?;
+    fn fetch(http: &providers::Http, hit: &Candidate) -> Response<Sheet> {
+        let mut sheet = http.fetch(hit)?;
         standard::normalize(&mut sheet, hit);
         if sheet.rows.is_empty() {
             return Err("无可用时间轴".into());
@@ -276,29 +278,16 @@ impl Library {
         sheet.quality = format!("{:?}", hit.grade);
         Ok(sheet)
     }
-    fn best_from(&self, q: &Query, p: Source) -> Response<(Sheet, Grade)> {
+    fn best_from(&self, q: &Query, p: Source) -> Response<(Sheet, Rank)> {
         let list = self.search(q, p)?;
-        let mut found = None;
-        let mut last_error = format!("{}匹配度不足", p.name());
-        let start = Instant::now();
-        for hit in list.iter().filter(|v| v.grade >= Grade::Low).take(4) {
+        // All lyric downloads for this catalog share one timeout.
+        let http = providers::Http::new(self.cancel.clone())?;
+        let result = quality::best_in(q, p, &list, |hit| {
             self.cancel.check()?;
-            if start.elapsed() > Duration::from_secs(8) {
-                break;
-            }
-            match self.fetch(hit) {
-                Ok(sheet) => {
-                    if !q.prefer_words || has_words(&sheet) {
-                        return Ok((sheet, hit.grade));
-                    }
-                    if found.is_none() {
-                        found = Some((sheet, hit.grade))
-                    }
-                }
-                Err(e) => last_error = e,
-            }
-        }
-        found.ok_or(last_error)
+            Self::fetch(&http, hit)
+        });
+        self.cancel.check()?;
+        result
     }
     pub fn lookup(&self, q: &Query, only: Option<Source>) -> Response<Loaded> {
         self.cancel.check()?;
@@ -352,13 +341,12 @@ impl Library {
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if preferred.is_some()
-                && slots.iter().map_while(Option::as_ref).any(|r| {
-                    r.as_ref().is_ok_and(|(sheet, g)| {
-                        *g >= Grade::PrettyHigh && (!q.prefer_words || has_words(sheet))
-                    })
-                })
-            {
+            // Stop early only when neither a better sheet nor a higher
+            // priority tie is still possible.
+            if slots.iter().map_while(Option::as_ref).any(|r| {
+                r.as_ref()
+                    .is_ok_and(|(_, rank)| rank.optimal(q.prefer_words))
+            }) {
                 break;
             }
         }
@@ -366,24 +354,7 @@ impl Library {
             job.stop();
         }
         self.cancel.check()?;
-        let chosen = slots
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                s?.ok().map(|(sheet, g)| {
-                    let words = !q.prefer_words || has_words(&sheet);
-                    let eligible = preferred.is_some() && g >= Grade::PrettyHigh && words;
-                    let key = (
-                        eligible,
-                        words,
-                        if eligible { Grade::Perfect } else { g },
-                        std::cmp::Reverse(i),
-                    );
-                    (key, sheet)
-                })
-            })
-            .max_by_key(|(key, _)| *key)
-            .map(|(_, s)| s);
+        let chosen = quality::best_across(slots.into_iter().flatten().filter_map(Result::ok));
         let Some(sheet) = chosen else {
             if let Some(sheet) = self.read_stale(q) {
                 return Ok(Loaded::new(sheet, q, true));
@@ -404,9 +375,4 @@ impl Library {
         }
         providers::Http::new(self.cancel.clone())?.cover(url)
     }
-}
-fn has_words(sheet: &Sheet) -> bool {
-    sheet.rows.iter().any(|r| {
-        !r.timing.is_empty() || r.backing_row.as_ref().is_some_and(|b| !b.timing.is_empty())
-    })
 }

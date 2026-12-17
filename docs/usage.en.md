@@ -36,6 +36,14 @@ Use `--lyrics` alone to preview timing silently, or combine it with `--player` t
 
 Use `--version` for the build ID. The diagnostic output lists fonts, session capabilities and whether duration is available. Unlike `--list`, it omits track titles.
 
+## Choosing lyrics
+
+SpotiLyrics checks the title, artist, recording version and duration. When names differ across languages, it can look up aliases, artist credits and bilingual album titles on QQ Music and NetEase Cloud Music.
+
+For the same recording, SpotiLyrics prefers word-synced lyrics with translations and compares how many lines have both. Turning off 逐字高亮 removes word timing from the comparison. When match confidence and quality are equal, your preferred source wins the tie. The available sources are QQ Music, NetEase Cloud Music, Kugou, Musixmatch and LRCLIB.
+
+Use the search icon to edit the title or artist and select a result. SpotiLyrics saves your choice locally and keeps it until a new match succeeds.
+
 ## Privacy and storage
 
 Online matching can send title, artist, album and duration to lyrics providers. Online artwork may be fetched from a URL supplied by the player. Turn off 在线匹配与封面 in settings, or start with `--offline` to use local files and cache only.

@@ -1,4 +1,4 @@
-use super::{Library, Mode, Query};
+use super::{Library, Mode, Query, quality};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use spotilyrics_core::{Row, Sheet};
@@ -14,11 +14,15 @@ struct Record {
     #[serde(default)]
     backing: Vec<(usize, Row)>,
     manual: bool,
+    // Missing in records created before bilingual coverage ranking.
+    #[serde(default)]
+    matcher: u8,
     // Older preview records hold localized text, which could include
     // simplified Japanese kanji. New entries retain the source verbatim.
     #[serde(default)]
     original: bool,
 }
+const MATCHER: u8 = 1;
 const TTL: Duration = Duration::from_secs(30 * 86400);
 const SIZE: u64 = 16 * 1024 * 1024;
 impl Library {
@@ -69,13 +73,15 @@ impl Library {
             mut sheet,
             backing,
             manual,
+            matcher,
             original,
         } = serde_json::from_slice(&bytes).ok()?;
         if !stale
             && !manual
             && self.mode != Mode::Offline
             && (info.modified().ok()?.elapsed().unwrap_or_default() > TTL
-                || (!original && crate::locale::translation_only(&sheet)))
+                || (!original && crate::locale::translation_only(&sheet))
+                || (matcher < MATCHER && !quality::keep_previous(&sheet)))
         {
             return None;
         }
@@ -129,6 +135,7 @@ impl Library {
                     sheet: sheet.clone(),
                     manual,
                     original: true,
+                    matcher: MATCHER,
                     backing,
                 },
             )?;
@@ -156,6 +163,44 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrade_old_automatic_matches_without_losing_pins_or_offline_fallbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = Query {
+            title: "Sea".into(),
+            ..Default::default()
+        };
+        let mut library = Library::new(Some(dir.path().into()), Mode::Normal);
+        let mut mono = crate::parse("[00:01]Sea breeze", None).unwrap();
+        mono.quality = "Perfect".into();
+        let old = |sheet: &Sheet, manual| {
+            serde_json::to_vec(&serde_json::json!({
+                "sheet":sheet, "original":true, "manual":manual
+            }))
+            .unwrap()
+        };
+        let record = library.cache_path(&q).unwrap();
+        fs::write(&record, old(&mono, false)).unwrap();
+        assert!(library.read(&q).is_none());
+        assert_eq!(library.read_stale(&q).unwrap(), mono);
+        library.mode = Mode::Offline;
+        assert_eq!(library.lookup(&q, None).unwrap().original, mono);
+        library.mode = Mode::Normal;
+
+        // A current single-language result remains usable for the usual TTL.
+        library.save(&q, &mono, false);
+        assert_eq!(library.read(&q).unwrap(), mono);
+        let mut bilingual = crate::parse("[1]海(0,500)风(500,400)", None).unwrap();
+        bilingual.quality = "High".into();
+        bilingual.rows[0].trans = "Sea breeze".into();
+        fs::write(&record, old(&bilingual, false)).unwrap();
+        assert_eq!(library.read(&q).unwrap(), bilingual);
+        fs::write(library.pin_path(&q).unwrap(), old(&mono, true)).unwrap();
+        let pin = library.lookup(&q, None).unwrap();
+        assert!(pin.cached);
+        assert_eq!(pin.original, mono);
+    }
+
     #[test]
     fn japanese_auto_cache_is_refreshed_without_deleting_offline_data() {
         let dir = tempfile::tempdir().unwrap();

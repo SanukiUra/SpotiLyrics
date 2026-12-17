@@ -32,7 +32,7 @@ pub fn writer(text: &str) -> Option<String> {
             .join(", "),
     )
 }
-fn credit(s: &str) -> bool {
+pub(super) fn credit(s: &str) -> bool {
     if writer(s).is_some() {
         return true;
     }
