@@ -124,6 +124,114 @@ fn overlay_alpha() {
     }
 }
 
+fn read_channel(
+    device: &g::Device,
+    queue: &g::Queue,
+    mut encoder: g::CommandEncoder,
+    target: &g::Texture,
+    read: &g::Buffer,
+    channel: usize,
+) -> Vec<u8> {
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        g::TexelCopyBufferInfo {
+            buffer: read,
+            layout: g::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 4),
+                rows_per_image: Some(H),
+            },
+        },
+        target.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let slice = read.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(g::MapMode::Read, move |done| tx.send(done).unwrap());
+    device.poll(g::PollType::Wait).unwrap();
+    rx.recv().unwrap().unwrap();
+    let result: Vec<_> = slice
+        .get_mapped_range()
+        .chunks_exact(4)
+        .map(|p| p[channel])
+        .collect();
+    read.unmap();
+    result
+}
+
+#[test]
+fn cover_shadow_is_centered_and_follows_the_rounded_edge() {
+    let instance = g::Instance::new(&g::InstanceDescriptor::default());
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&g::RequestAdapterOptions::default()))
+    else {
+        assert!(std::env::var_os("SPOTILYRICS_REQUIRE_GPU").is_none());
+        return;
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&g::DeviceDescriptor::default())).unwrap();
+    let format = g::TextureFormat::Rgba8Unorm;
+    let target = draw::texture(
+        &device,
+        "Shadow",
+        W,
+        H,
+        format,
+        g::TextureUsages::RENDER_ATTACHMENT | g::TextureUsages::COPY_SRC,
+    );
+    let view = target.create_view(&Default::default());
+    let read = device.create_buffer(&g::BufferDescriptor {
+        label: Some("Shadow readback"),
+        size: BYTES,
+        usage: g::BufferUsages::MAP_READ | g::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let (pipeline, group) = super::gpu::controls(
+        &device,
+        format,
+        &super::pyramid::atlas(&device),
+        &super::symbols::upload(&device, &queue),
+    );
+    let mut stream = draw::Stream::new(&device);
+    for portrait in [true, false] {
+        let mut scene = super::Scene::default();
+        scene.cover(Rect::new(96., 16., 64., 64.), 8., 1., portrait);
+        let [shadow, cover] = scene.shapes[..] else {
+            panic!("expected one shadow and one cover")
+        };
+        assert_eq!(shadow.rect, cover.rect);
+        assert_eq!(shadow.radius, cover.radius);
+        let quad = shadow.quad(2. / W as f32, -2. / H as f32);
+        stream.write(&device, &queue, &[quad]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = draw::begin(&mut encoder, &view, "Shadow", false);
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            stream.draw(&mut pass);
+        }
+        let pixels = read_channel(&device, &queue, encoder, &target, &read, 3);
+        let alpha = |x: usize, y: usize| pixels[y * W as usize + x];
+        for d in 0..10 {
+            let z = (d as f32 + 0.5) / shadow.sigma;
+            let expected = (255. * shadow.alpha * (-0.5 * z * z).exp()).round() as u8;
+            for sample in [
+                alpha(95 - d, 48),
+                alpha(160 + d, 48),
+                alpha(128, 15 - d),
+                alpha(128, 80 + d),
+            ] {
+                assert!(
+                    sample.abs_diff(expected) <= 1,
+                    "at {d}: {sample} vs {expected}"
+                );
+            }
+        }
+        assert!(alpha(128, 15) > 20);
+        assert!(alpha(95, 15) < alpha(128, 15) / 4);
+    }
+}
+
 #[test]
 fn sample_actual_wipes_and_blur() {
     let instance = g::Instance::new(&g::InstanceDescriptor::default());
@@ -215,31 +323,7 @@ fn sample_actual_wipes_and_blur() {
         }
         text.paint(&mut ctx, &[label], gray.map(|_| &target))
             .unwrap();
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            g::TexelCopyBufferInfo {
-                buffer: &read,
-                layout: g::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(W * 4),
-                    rows_per_image: Some(H),
-                },
-            },
-            target.size(),
-        );
-        queue.submit([encoder.finish()]);
-        let slice = read.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(g::MapMode::Read, move |done| tx.send(done).unwrap());
-        device.poll(g::PollType::Wait).unwrap();
-        rx.recv().unwrap().unwrap();
-        let result: Vec<_> = slice
-            .get_mapped_range()
-            .chunks_exact(4)
-            .map(|p| p[0])
-            .collect();
-        read.unmap();
-        result
+        read_channel(&device, &queue, encoder, &target, &read, 0)
     };
     let mut probe = |ms, blur, glow, fade| render(&row, ms, blur, glow, fade, 0., None);
     let total = |a: &[u8]| a.iter().map(|x| u64::from(*x)).sum::<u64>();

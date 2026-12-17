@@ -8,7 +8,10 @@ struct Varying{
     // A rounded edge or a subpixel-width progress bar can cover pixels
     // whose centers lie outside the nominal rectangle.
     let corner=vec2f(f32(id&1u),f32(id>>1u));
-    let uv=corner+(2.*corner-1.)/max(size,vec2f(.0001));
+    // Extend all four sides equally without changing the outline used for
+    // signed distance. Only the artwork shadow has a non-zero sigma.
+    let bleed=1.+3.*metrics.w;
+    let uv=corner+(2.*corner-1.)*bleed/max(size,vec2f(.0001));
     return Varying(vec4f(rect.xy+uv*rect.zw,0.,1.),uv,size,metrics);
 }
 @group(0) @binding(0) var atlas:texture_2d<f32>;
@@ -62,11 +65,13 @@ fn artwork(uv:vec2f, size:vec2f, origin:vec2f, side:f32, limit:f32)->vec4f{
     var color=vec3f(1.);
     let d=abs(i.uv-.5)*i.size-i.size*.5+i.style.x;
     let distance_to_edge=length(max(d,vec2f(0.)))+min(max(d.x,d.y),0.)-i.style.x;
+    if kind==2 {
+        let z=max(distance_to_edge,0.)/max(i.style.w,.001);
+        return vec4f(vec3f(0.),i.style.y*exp(-.5*z*z));
+    }
     var alpha=i.style.y*clamp(.5-distance_to_edge,0.,1.);
     if kind==1 {
         color=artwork(i.uv,i.size,vec2f(0.),768.,6.).rgb;
-    } else if kind==2 {
-        color=vec3f(.06,.03,.10);
     } else if kind==23 {
         let brand=artwork(i.uv,i.size,vec2f(772.,240.),96.,2.);
         // tiny-skia's RGBA is premultiplied. The player pipeline blends

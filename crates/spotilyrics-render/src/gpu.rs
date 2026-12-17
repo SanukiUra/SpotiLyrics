@@ -170,6 +170,23 @@ impl Graphics {
         Renderer::create(ctx, Output::Surface(surface), w, h, transparent)
     }
 }
+impl super::Shape {
+    pub(super) fn quad(self, sx: f32, sy: f32) -> [f32; 10] {
+        let r = self.rect;
+        [
+            r.x * sx - 1.,
+            r.y * sy + 1.,
+            r.w * sx,
+            r.h * sy,
+            self.radius,
+            self.alpha,
+            self.paint as u8 as f32,
+            self.sigma,
+            r.w,
+            r.h,
+        ]
+    }
+}
 pub(super) fn controls(
     device: &g::Device,
     format: g::TextureFormat,
@@ -397,19 +414,7 @@ impl Renderer {
             } else {
                 self.shapes.push(*shape);
             }
-            let r = shape.rect;
-            self.quads[i] = [
-                r.x * sx - 1.,
-                r.y * sy + 1.,
-                r.w * sx,
-                r.h * sy,
-                shape.radius,
-                shape.alpha,
-                shape.paint as u8 as f32,
-                0.,
-                r.w,
-                r.h,
-            ];
+            self.quads[i] = shape.quad(sx, sy);
         }
         self.stream.write(ctx.device, ctx.queue, &self.quads);
         {

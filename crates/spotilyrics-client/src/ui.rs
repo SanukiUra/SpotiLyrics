@@ -236,21 +236,7 @@ impl Ui {
         {
             art.x += ((self.pointer.0 - x) * 0.24).clamp(-side * 0.2, side * 0.2)
         }
-        for k in 1..=10 {
-            let d = k as f32 * 1.5 * unit;
-            scene.add(
-                Rect::new(
-                    art.x - d,
-                    art.y + 10. * unit - d,
-                    art.w + d * 2.,
-                    art.h + d * 2.,
-                ),
-                Paint::Shadow,
-                corner + d,
-                0.018,
-            )
-        }
-        scene.add(art, Paint::Cover, corner, 1.);
+        scene.cover(art, corner, unit, portrait);
         let Rect {
             x: meta_x,
             y: meta_y,

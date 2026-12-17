@@ -82,6 +82,7 @@ pub struct Shape {
     paint: Paint,
     radius: f32,
     alpha: f32,
+    sigma: f32,
 }
 #[derive(Default)]
 pub struct Scene<'a> {
@@ -103,8 +104,33 @@ impl Scene<'_> {
                 paint,
                 radius: radius.min(rect.w.min(rect.h) * 0.5),
                 alpha,
+                sigma: 0.,
             })
         }
+    }
+
+    /// Share the exact same rounded outline through presses and swipes.
+    /// Rect and sigma are both in physical pixels, including the DPI scale.
+    pub fn cover(&mut self, rect: Rect, radius: f32, unit: f32, portrait: bool) {
+        let side = rect.w.min(rect.h);
+        if side <= 0. {
+            return;
+        }
+        let (sigma, alpha) = if portrait && cfg!(target_os = "android") {
+            (side * 0.018, 0.10)
+        } else if portrait {
+            (side * 0.025, 0.12)
+        } else {
+            ((side * 0.015).min(6. * unit), 0.16)
+        };
+        self.shapes.push(Shape {
+            rect,
+            paint: Paint::Shadow,
+            radius: radius.min(side * 0.5),
+            alpha,
+            sigma,
+        });
+        self.add(rect, Paint::Cover, radius, 1.);
     }
 }
 
