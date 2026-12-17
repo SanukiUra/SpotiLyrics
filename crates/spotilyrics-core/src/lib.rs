@@ -59,7 +59,7 @@ pub struct Track {
     pub artwork: Option<String>,
     pub uri: Option<String>,
 }
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Session {
     pub player: String,
     pub track: Track,

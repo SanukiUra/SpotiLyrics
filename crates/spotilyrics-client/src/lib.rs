@@ -7,3 +7,7 @@ pub mod player;
 pub mod prefs;
 pub mod pulse;
 pub mod ui;
+
+/// Signal a host event loop after publishing data to a worker channel.
+/// The callback may run on any thread and never touches a surface.
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;

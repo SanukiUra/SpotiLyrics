@@ -15,11 +15,18 @@ struct Job<T> {
     rx: mpsc::Receiver<Result<T, String>>,
 }
 impl<T: Send + 'static> Job<T> {
-    fn start(lib: Library, f: impl FnOnce(Library) -> Result<T, String> + Send + 'static) -> Self {
+    fn start(
+        wake: &crate::Wake,
+        lib: Library,
+        f: impl FnOnce(Library) -> Result<T, String> + Send + 'static,
+    ) -> Self {
+        let wake = wake.clone();
         let cancel = lib.cancel.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let _ = tx.send(f(lib));
+            if tx.send(f(lib)).is_ok() {
+                wake();
+            }
         });
         Self { rx, cancel }
     }
@@ -48,6 +55,7 @@ pub enum HostAction {
     ClickThrough(bool),
 }
 pub struct Player {
+    wake: crate::Wake,
     pub ui: Ui,
     pub session: Session,
     pub sheet: Sheet,
@@ -71,11 +79,15 @@ pub struct Player {
 }
 impl Player {
     pub fn new(settings: Settings, prefs: Prefs) -> Self {
+        Self::with_wake(settings, prefs, std::sync::Arc::new(|| {}))
+    }
+    pub fn with_wake(settings: Settings, prefs: Prefs, wake: crate::Wake) -> Self {
         let mut ui = Ui::default();
         ui.prefs = prefs;
         ui.chrome.offline = settings.offline;
         let now = Instant::now();
         Self {
+            wake,
             ui,
             session: Session::default(),
             sheet: Sheet::default(),
@@ -131,7 +143,7 @@ impl Player {
         self.ui.chrome.player = name.clone();
         self.clear();
         self.session = Session::default();
-        self.remote = Some(media::connect(name, fixed));
+        self.remote = Some(media::connect(name, fixed, self.wake.clone()));
         self.status();
     }
     fn cancel_matches(&mut self) {
@@ -207,7 +219,7 @@ impl Player {
                 .clone()
                 .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         {
-            self.cover_job = Some(Job::start(self.library(false), move |lib| {
+            self.cover_job = Some(Job::start(&self.wake, self.library(false), move |lib| {
                 let pixels = media::decode_art(&lib.cover(&url)?).ok_or("封面无法解码")?;
                 Ok(art::atlas(&pixels))
             }));
@@ -269,12 +281,12 @@ impl Player {
             return;
         }
         self.manual = false;
-        self.lookup = Some(Job::start(lib, move |lib| lib.lookup(&q, None)));
+        self.lookup = Some(Job::start(&self.wake, lib, move |lib| lib.lookup(&q, None)));
         self.status();
     }
     pub fn import(&mut self, path: PathBuf) {
         self.cancel_matches();
-        self.import = Some(Job::start(self.library(false), move |_| {
+        self.import = Some(Job::start(&self.wake, self.library(false), move |_| {
             media::demo(Some(&path))
         }));
         self.ui.chrome.panel = Panel::Closed;
@@ -305,7 +317,7 @@ impl Player {
         c.results.clear();
         c.description.clear();
         c.select_all = false;
-        self.search = Some(Job::start(self.library(false), move |lib| {
+        self.search = Some(Job::start(&self.wake, self.library(false), move |lib| {
             lib.candidates(&q, source)
         }));
         self.status();
@@ -314,7 +326,7 @@ impl Player {
         if let Some(hit) = self.ui.chrome.results.get(index).cloned() {
             let q = self.ui.prefs.query(&self.session.track);
             self.manual = true;
-            self.lookup = Some(Job::start(self.library(false), move |lib| {
+            self.lookup = Some(Job::start(&self.wake, self.library(false), move |lib| {
                 lib.select(&q, &hit)
             }));
             self.ui.chrome.description = "正在读取所选歌词…".into();
@@ -363,7 +375,9 @@ impl Player {
                     ];
                     self.ui.chrome.focus(0);
                 } else if panel == Panel::Players && self.remote.is_none() {
-                    self.players = Some(Job::start(self.library(false), |_| Ok(media::players())));
+                    self.players = Some(Job::start(&self.wake, self.library(false), |_| {
+                        Ok(media::players())
+                    }));
                 }
                 self.status();
             }
@@ -532,5 +546,26 @@ impl Player {
         {
             self.action(Intent::Seek(0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Arc, time::Duration};
+
+    #[test]
+    fn completed_job_is_ready_when_the_host_wakes() {
+        let (tx, rx) = mpsc::channel();
+        let wake: crate::Wake = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let mut job = Some(Job::start(&wake, Library::new(None, Mode::Offline), |_| {
+            Ok(42)
+        }));
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(Job::take(&mut job), Some(Ok(42)));
+        assert!(Job::take(&mut job).is_none());
+        assert!(rx.try_recv().is_err());
     }
 }

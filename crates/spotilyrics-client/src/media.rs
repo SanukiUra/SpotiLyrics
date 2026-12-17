@@ -333,12 +333,14 @@ impl Selection {
             .unwrap_or_default()
     }
 }
-pub fn connect(player: Option<String>, fixed: Option<Sheet>) -> Remote {
+pub fn connect(player: Option<String>, fixed: Option<Sheet>, wake: crate::Wake) -> Remote {
     let (actions, rx) = mpsc::sync_channel::<(Session, Intent)>(8);
     let (tx, events) = mpsc::sync_channel(3);
     std::thread::spawn(move || {
         let mut bus = None;
         let mut previous: Option<Session> = None;
+        let mut last_players = Vec::new();
+        let mut last_notice = None;
         let mut selection = Selection::default();
         let mut notice = None;
         loop {
@@ -365,7 +367,7 @@ pub fn connect(player: Option<String>, fixed: Option<Sheet>) -> Remote {
                 }
             };
             let now = Instant::now();
-            let players = sessions.iter().map(|s| s.player.clone()).collect();
+            let players: Vec<_> = sessions.iter().map(|s| s.player.clone()).collect();
             let session = selection.pick(sessions, player.as_deref(), previous.as_ref(), now);
             let changed = previous
                 .as_ref()
@@ -377,18 +379,28 @@ pub fn connect(player: Option<String>, fixed: Option<Sheet>) -> Remote {
                     .unwrap_or_default(),
                 artwork: artwork(&session.track).map(|cover| crate::art::atlas(&cover)),
             });
-            previous = Some(session.clone());
-            if tx
-                .send(Snapshot {
-                    time: now,
-                    players,
-                    notice: notice.take(),
-                    session,
-                    assets,
-                })
-                .is_err()
+            let warning = (last_notice != notice).then(|| notice.clone()).flatten();
+            last_notice = notice.take();
+            if session.playing
+                || previous.as_ref() != Some(&session)
+                || last_players != players
+                || warning.is_some()
             {
-                break;
+                previous = Some(session.clone());
+                last_players.clone_from(&players);
+                if tx
+                    .send(Snapshot {
+                        time: now,
+                        players,
+                        notice: warning,
+                        session,
+                        assets,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                wake();
             }
             let timeout = if bus.is_some() {
                 Duration::from_millis(500)
