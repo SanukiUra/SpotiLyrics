@@ -3,6 +3,7 @@
 mod cache;
 mod providers;
 mod quality;
+mod recording;
 mod score;
 mod search;
 pub(crate) mod standard;
@@ -246,6 +247,9 @@ impl Library {
                 Err(e) => errors.push(e),
             }
         }
+        let mut clocks = recording::Clocks::default();
+        clocks.observe(query, &list);
+        recording::reconcile(query, &mut list, clocks.reference(query));
         list.sort_by_key(|c| {
             (
                 std::cmp::Reverse(c.grade),
@@ -278,11 +282,10 @@ impl Library {
         sheet.quality = format!("{:?}", hit.grade);
         Ok(sheet)
     }
-    fn best_from(&self, q: &Query, p: Source) -> Response<(Sheet, Rank)> {
-        let list = self.search(q, p)?;
+    fn best_from(&self, q: &Query, p: Source, list: &[Candidate]) -> Response<(Sheet, Rank)> {
         // All lyric downloads for this catalog share one timeout.
         let http = providers::Http::new(self.cancel.clone())?;
-        let result = quality::best_in(q, p, &list, |hit| {
+        let result = quality::best_in(q, p, list, |hit| {
             self.cancel.check()?;
             Self::fetch(&http, hit)
         });
@@ -304,69 +307,111 @@ impl Library {
             return Err("离线模式下没有此曲目的缓存".into());
         }
         if let Some(p) = only {
-            let sheet = self.best_from(q, p)?.0;
+            let mut list = self.search(q, p)?;
+            let mut clocks = recording::Clocks::default();
+            clocks.observe(q, &list);
+            recording::reconcile(q, &mut list, clocks.reference(q));
+            let sheet = self.best_from(q, p, &list)?.0;
             self.save(q, &sheet, false);
             return Ok(Loaded::new(sheet, q, false));
+        }
+        let sheet = match self.automatic(q) {
+            Ok(sheet) => sheet,
+            Err(e) => {
+                self.cancel.check()?;
+                return self
+                    .read_stale(q)
+                    .map(|sheet| Loaded::new(sheet, q, true))
+                    .ok_or(e);
+            }
+        };
+        self.save(q, &sheet, false);
+        Ok(Loaded::new(sheet, q, false))
+    }
+
+    fn automatic(&self, q: &Query) -> Response<Sheet> {
+        enum Event {
+            Catalog(Response<Vec<Candidate>>),
+            Lyrics(Response<(Sheet, Rank)>),
         }
         let preferred = Source::parse(&q.preferred);
         let mut sources = Source::ALL;
         sources.sort_by_key(|s| Some(*s) != preferred);
         let (tx, rx) = mpsc::channel();
         let deadline = Instant::now() + Duration::from_secs(21);
-        // Results are evaluated in priority order regardless of network latency.
-        let mut jobs = Vec::new();
+        let worker = Library::new(None, self.mode);
         for (index, p) in sources.into_iter().enumerate() {
-            let (mut lib, q, tx) = (self.clone(), q.clone(), tx.clone());
-            lib.cancel = Cancel::default();
-            jobs.push(lib.cancel.clone());
+            let (lib, q, tx) = (worker.clone(), q.clone(), tx.clone());
             std::thread::spawn(move || {
-                let answer = lib.best_from(&q, p);
-                let _ = tx.send((index, answer));
+                let _ = tx.send((index, Event::Catalog(lib.search(&q, p))));
             });
         }
-        drop(tx);
+        let mut clocks = recording::Clocks::default();
+        let mut pending = Vec::new();
+        let mut searching = sources.len();
         let mut slots = [const { None }; 5];
-        let mut errors = vec![];
-        while Instant::now() < deadline {
-            if self.cancel.check().is_err() {
-                break;
-            }
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok((i, answer)) => {
-                    if let Err(e) = &answer {
-                        errors.push(format!("{} · {}", sources[i].name(), e));
-                    }
-                    slots[i] = Some(answer);
-                }
+        while Instant::now() < deadline && self.cancel.check().is_ok() {
+            let (i, event) = match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(msg) => msg,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            match event {
+                Event::Catalog(result) => {
+                    searching -= 1;
+                    match result {
+                        Ok(hits) => {
+                            clocks.observe(q, &hits);
+                            pending.push((i, hits));
+                        }
+                        Err(e) => slots[i] = Some(Err(e)),
+                    }
+                    // Normal sessions can start downloading immediately. Only
+                    // conflicting clocks need to wait for the other searches.
+                    if searching == 0 || clocks.settled(q) {
+                        let clock = clocks.reference(q);
+                        for (index, mut hits) in pending.drain(..) {
+                            recording::reconcile(q, &mut hits, clock);
+                            let (lib, q, tx) = (worker.clone(), q.clone(), tx.clone());
+                            std::thread::spawn(move || {
+                                let result = lib.best_from(&q, sources[index], &hits);
+                                let _ = tx.send((index, Event::Lyrics(result)));
+                            });
+                        }
+                    }
+                }
+                Event::Lyrics(result) => slots[i] = Some(result),
             }
-            // Stop early only when neither a better sheet nor a higher
-            // priority tie is still possible.
-            if slots.iter().map_while(Option::as_ref).any(|r| {
-                r.as_ref()
-                    .is_ok_and(|(_, rank)| rank.optimal(q.prefer_words))
-            }) {
+            // Completion order cannot decide a tie, including an early optimum.
+            if slots.iter().all(Option::is_some)
+                || slots.iter().map_while(Option::as_ref).any(|r| {
+                    r.as_ref()
+                        .is_ok_and(|(_, rank)| rank.optimal(q.prefer_words))
+                })
+            {
                 break;
             }
         }
-        for job in jobs {
-            job.stop();
-        }
+        worker.cancel.stop();
         self.cancel.check()?;
-        let chosen = quality::best_across(slots.into_iter().flatten().filter_map(Result::ok));
-        let Some(sheet) = chosen else {
-            if let Some(sheet) = self.read_stale(q) {
-                return Ok(Loaded::new(sheet, q, true));
-            }
-            return Err(if errors.is_empty() {
+        let mut errors = vec![];
+        let answers = slots
+            .into_iter()
+            .zip(sources)
+            .filter_map(|(slot, source)| match slot? {
+                Ok(answer) => Some(answer),
+                Err(e) => {
+                    errors.push(format!("{} · {e}", source.name()));
+                    None
+                }
+            });
+        quality::best_across(answers).ok_or_else(|| {
+            if errors.is_empty() {
                 "搜索超时".into()
             } else {
                 errors.join(" · ")
-            });
-        };
-        self.save(q, &sheet, false);
-        Ok(Loaded::new(sheet, q, false))
+            }
+        })
     }
     /// Fetch only player artwork, with the same offline/cancellation gate.
     pub fn cover(&self, url: &str) -> Response<Vec<u8>> {
