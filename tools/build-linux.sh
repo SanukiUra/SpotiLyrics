@@ -7,12 +7,22 @@ if [[ $(uname -s) != Linux ]]; then
     echo 'Linux host required' >&2
     exit 1
 fi
-cargo build --locked --manifest-path Cargo.toml --target-dir target \
-    --release -p spotilyrics-desktop --bins
+args=(--locked --manifest-path Cargo.toml --target-dir target --release -p spotilyrics-desktop --bins)
+bin=target/release
+# Only release packaging opts into the older glibc baseline. Regular builds
+# and the test suite keep using the host toolchain.
+if [[ -n ${SPOTILYRICS_ZIG:-} ]]; then
+    target=x86_64-unknown-linux-gnu
+    args+=(--target "$target")
+    bin="target/$target/release"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$PWD/tools/linux-gnu-cc.sh"
+    export CC_x86_64_unknown_linux_gnu="$PWD/tools/linux-gnu-cc.sh"
+    export AR_x86_64_unknown_linux_gnu=ar
+fi
+cargo build "${args[@]}"
 out=dist/SpotiLyrics
 mkdir -p "$out"
-install -m755 target/release/spotilyrics "$out/"
-install -m755 target/release/spotilyrics-engine "$out/spotilyrics-engine"
+install -m755 "$bin/spotilyrics" "$bin/spotilyrics-engine" "$out/"
 install -m644 LICENSE licenses/*.txt "$out/"
 install -m644 assets/icon.svg "$out/spotilyrics.svg"
 install -m644 crates/spotilyrics-lyrics/data/opencc/LICENSE.* "$out/"

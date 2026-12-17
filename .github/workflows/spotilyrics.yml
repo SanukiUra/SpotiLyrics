@@ -25,10 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {platform: Linux, os: ubuntu-24.04}
-          - {platform: Windows, os: windows-latest}
-          - {platform: macOS, os: macos-15}
-          - {platform: Android, os: ubuntu-24.04}
+          - {platform: Linux, os: ubuntu-24.04, installer: 'dist/spotilyrics_*_amd64.deb'}
+          - {platform: Windows, os: windows-latest, installer: 'dist/SpotiLyrics-*-windows-x64-setup.exe'}
+          - {platform: macOS, os: macos-15, installer: 'dist/SpotiLyrics-*-macos-arm64.dmg'}
+          - {platform: Android, os: ubuntu-24.04, installer: 'dist/SpotiLyrics-Android/SpotiLyrics-*-android-arm64-v8a.apk'}
     defaults:
       run:
         shell: bash
@@ -37,7 +37,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          echo "SPOTILYRICS_BUILD_ID=${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
       - name: Prepare Linux headless display and software Vulkan
         if: matrix.platform == 'Linux'
         run: |
@@ -57,8 +59,14 @@ jobs:
       - name: Build Linux and exercise real windows, MPRIS, VLC and overlay teardown
         if: matrix.platform == 'Linux'
         run: |
-          bash tools/build-linux.sh
-          bash tools/package-linux.sh
+          python3 -m pip install --no-deps --only-binary=:all: --target "$RUNNER_TEMP/zig" --require-hashes -r /dev/stdin <<'PINS'
+          ziglang==0.14.1 --hash=sha256:6eb9d4d759b292c83810dbee2e9e8e3fbfbf01d864e6e9811bae711fd74e1c2f
+          PINS
+          SPOTILYRICS_ZIG="$RUNNER_TEMP/zig/ziglang/zig" bash tools/build-linux.sh
+          SPOTILYRICS_LINUX_BIN=dist/SpotiLyrics bash tools/package-linux.sh
+          glibc=$(dpkg-deb -f dist/spotilyrics_*_amd64.deb Depends | sed -n 's/^libc6 (>= \([0-9.]*\)).*/\1/p')
+          test -n "$glibc"
+          dpkg --compare-versions "$glibc" le 2.31
           dpkg-deb --raw-extract dist/spotilyrics_*_amd64.deb "$RUNNER_TEMP/pkg"
           (cd "$RUNNER_TEMP/pkg" && md5sum -c DEBIAN/md5sums)
           export SPOTILYRICS_PROFILE="$RUNNER_TEMP/pkg/usr/bin"
@@ -94,7 +102,7 @@ jobs:
         run: |
           cargo clippy --locked -p spotilyrics-desktop --all-features --all-targets -- -D warnings
           cargo test --locked -p spotilyrics-platform-macos
-          cargo test --locked -p spotilyrics-render --lib overlay_alpha
+          cargo test --locked -p spotilyrics-render --lib -- overlay_alpha typography::tests
           bash tools/build-macos.sh
           ./target/release/spotilyrics --fonts
       - uses: actions/setup-java@v4
@@ -122,3 +130,13 @@ jobs:
           test "$(unzip -Z1 "$apk" | grep '^lib/')" = lib/arm64-v8a/libspotilyrics_android.so
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+      - name: Preserve the tested installer
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpotiLyrics-${{ matrix.platform }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
