@@ -172,6 +172,10 @@ impl Filter {
         {
             self.filtered_tiles = 0;
         }
+        if self.tiles.is_empty() {
+            self.uploaded.clear();
+            return false;
+        }
         if !rebuild && (!input_changed || self.dirty.is_empty()) {
             self.sigmas.clear();
             self.tiles.clear();

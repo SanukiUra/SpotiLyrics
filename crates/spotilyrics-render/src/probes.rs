@@ -309,6 +309,12 @@ fn stationary_neighbors_survive_moving_wipe() {
     let changed = render(&mut text, 9000, 2.5);
     assert_eq!(text.filtered_tiles(), 3);
     assert_eq!(changed, render(&mut new_text(), 9000, 2.5));
+    let sharp = render(&mut text, 1200, 0.);
+    assert_eq!(text.filtered_tiles(), 2);
+    let swept = render(&mut text, 9000, 0.);
+    assert_ne!(sharp, swept);
+    assert_eq!(text.filtered_tiles(), 0);
+    assert_eq!(swept, render(&mut new_text(), 9000, 0.));
 }
 
 #[test]
@@ -655,6 +661,7 @@ fn high_density_wrapping_and_unbounded_strips() {
     strip.strip = true;
     for mut labels in [vec![label], vec![strip, title]] {
         let initial = text.blur_count;
+        let ink = text.ink_count;
         let before = text.replays();
         for i in 0..5 {
             if i == 2 {
@@ -675,7 +682,8 @@ fn high_density_wrapping_and_unbounded_strips() {
             text.paint(&mut ctx, &labels, None).unwrap();
             queue.submit([encoder.finish()]);
             device.poll(g::PollType::Wait).unwrap();
-            assert_eq!(text.blur_count, initial + [1, 1, 2, 3, 3][i], "frame {i}");
+            assert_eq!(text.ink_count, ink + [1, 1, 2, 3, 3][i], "frame {i}");
+            assert_eq!(text.blur_count, initial + [0, 0, 0, 1, 1][i], "frame {i}");
         }
         assert!(
             text.replays() > before,

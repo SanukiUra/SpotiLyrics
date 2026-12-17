@@ -1,15 +1,16 @@
 @group(0) @binding(0) var layers:texture_2d<f32>;
 @group(0) @binding(1) var smp:sampler;
 @group(0) @binding(2) var backdrop:texture_2d<f32>;
+@group(0) @binding(3) var ink:texture_2d<f32>;
 struct Out{
     @builtin(position) pos:vec4f,
     @location(0) uv:vec2f,
     @location(1) @interpolate(flat) clip:vec4f,
-    @location(2) @interpolate(flat) settings:vec3f,
+    @location(2) @interpolate(flat) settings:vec4f,
     @location(3) @interpolate(flat) origin:vec2f,
 }
 @vertex fn vs(@builtin(vertex_index) id:u32,@location(0) rect:vec4f,@location(1) tex:vec4f,
-             @location(2) clip:vec4f,@location(3) settings:vec3f,@location(4) origin:vec2f)->Out{
+             @location(2) clip:vec4f,@location(3) settings:vec4f,@location(4) origin:vec2f)->Out{
     let q=vec2f(f32(id&1u),f32(id>>1u));
     return Out(vec4f(rect.xy+q*rect.zw,0.,1.),tex.xy+tex.zw*q,clip,settings,origin);
 }
@@ -17,7 +18,13 @@ struct Out{
     if any(i.pos.xy<i.clip.xy)||any(i.pos.xy>=i.clip.zw){discard;}
     let band=vec2f(i.pos.y-i.clip.y,i.clip.w-i.pos.y)/max(vec2f(.001),i.settings.xy);
     let vignette=clamp(min(band.x,band.y),0.,1.);
-    let mask=textureSampleLevel(layers,smp,i.uv,0.)*vignette;
+    var coverage:vec4f;
+    if i.settings.w>0.5 {
+        coverage=textureSampleLevel(layers,smp,i.uv,0.);
+    } else {
+        coverage=textureSampleLevel(ink,smp,i.uv,0.);
+    }
+    let mask=coverage*vignette;
     if i.settings.z>0.5 {
         // Apply saturated PlusLighter to the covered fraction of a pixel.
         // Adding fractional white and clipping afterwards makes a partial

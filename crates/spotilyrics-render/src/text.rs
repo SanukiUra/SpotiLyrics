@@ -405,10 +405,12 @@ pub struct Text {
     ink: LayoutPass,
     composite: g::RenderPipeline,
     buffer: draw::Stream,
-    quads: Vec<[f32; 17]>,
+    quads: Vec<[f32; 18]>,
     layer: Option<Layer>,
     #[cfg(test)]
     pub(crate) blur_count: usize,
+    #[cfg(test)]
+    pub(crate) ink_count: usize,
 }
 impl Text {
     pub fn new(device: &g::Device, format: g::TextureFormat) -> Self {
@@ -417,7 +419,7 @@ impl Text {
         let front = LayoutPass::new(device, format, false);
         let ink = LayoutPass::new(device, draw::HDR, true);
         let attrs =
-            g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x3,4=>Float32x2];
+            g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x2];
         let composite = draw::pipeline(
             device,
             include_str!("composite.wgsl"),
@@ -440,6 +442,8 @@ impl Text {
             layer: None,
             #[cfg(test)]
             blur_count: 0,
+            #[cfg(test)]
+            ink_count: 0,
         }
     }
     fn prepare<'a>(
@@ -580,6 +584,7 @@ impl Text {
                     TextureView(&filter.output),
                     Sampler(&draw::linear(ctx.device)),
                     TextureView(&backdrop.create_view(&Default::default())),
+                    TextureView(&filter.input),
                 ],
             );
             self.ink.valid = false;
@@ -645,6 +650,9 @@ impl Text {
                 let [x, y, tw, th] = tile.storage;
                 let [a, b, c, d] = item.clip;
                 let [top_fade, bottom_fade] = l.fade;
+                // Identity passes only copy the HDR ink. In particular, an
+                // ordinary moving wipe must not rerun its neighbors' blur.
+                let filtered = l.blur > 0. || tile.glow.is_some();
                 let fade_scale = ((d - b) / (top_fade + bottom_fade).max(1.)).min(1.);
                 self.quads.push([
                     left,
@@ -662,6 +670,7 @@ impl Text {
                     top_fade * fade_scale,
                     bottom_fade * fade_scale,
                     f32::from(canvas.is_some()),
+                    f32::from(filtered),
                     origin[0],
                     origin[1],
                 ]);
@@ -674,9 +683,11 @@ impl Text {
                     [x, y, x + tw, y + th],
                     0.,
                 );
-                layer
-                    .filter
-                    .tile_with_reuse(tile.storage, l.blur, tile.glow, replayed);
+                if filtered {
+                    layer
+                        .filter
+                        .tile_with_reuse(tile.storage, l.blur, tile.glow, replayed);
+                }
             } else {
                 let output = if l.foreground {
                     &mut self.front
@@ -692,6 +703,10 @@ impl Text {
             && let Some(layer) = &mut self.layer
         {
             let changed = self.ink.paint(ctx, &self.atlas, &layer.filter.input, false);
+            #[cfg(test)]
+            if changed {
+                self.ink_count += 1;
+            }
             let _filtered = layer
                 .filter
                 .run(ctx.device, ctx.queue, ctx.encoder, changed);
