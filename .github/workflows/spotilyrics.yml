@@ -44,7 +44,7 @@ jobs:
         if: matrix.platform == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libwayland-dev libegl1 libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool python3-pil python3-gi dbus-x11 vlc-bin vlc-plugin-base fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji desktop-file-utils
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libx11-dev libxdamage1 libwayland-dev libegl1 libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool python3-pil python3-gi dbus-x11 vlc-bin vlc-plugin-base fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji desktop-file-utils
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)
           test -r "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
@@ -71,7 +71,7 @@ jobs:
           (cd "$RUNNER_TEMP/pkg" && md5sum -c DEBIAN/md5sums)
           export SPOTILYRICS_PROFILE="$RUNNER_TEMP/pkg/usr/bin"
           "$SPOTILYRICS_PROFILE/spotilyrics" --fonts
-          SPOTILYRICS_CAPTURE="$RUNNER_TEMP/screens" bash tools/x11.sh smoke interactions fonts interlude stress visual
+          SPOTILYRICS_CAPTURE="$RUNNER_TEMP/screens" bash tools/x11.sh smoke interactions fonts interlude idle stress visual
       - name: Lint Windows hosts and build PE executables
         if: matrix.platform == 'Windows'
         run: |

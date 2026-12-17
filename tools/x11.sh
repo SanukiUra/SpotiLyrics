@@ -13,7 +13,7 @@ export PYTHONDONTWRITEBYTECODE=1
 unset WAYLAND_DISPLAY
 if [[ "$#" -eq 0 ]]; then set -- smoke interactions interlude stress; fi
 for suite in "$@"; do
-    case "$suite" in smoke|interactions|interlude|stress|matching|visual|fonts) ;; *) echo "Unknown suite: $suite" >&2; exit 2 ;; esac
+    case "$suite" in smoke|interactions|interlude|stress|idle|matching|visual|fonts) ;; *) echo "Unknown suite: $suite" >&2; exit 2 ;; esac
     echo "Running $suite on an isolated display"
     (
         temp=$(mktemp -d)
