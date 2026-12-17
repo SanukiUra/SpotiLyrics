@@ -5,7 +5,7 @@ input=${SPOTILYRICS_WINDOWS_OUT:-"$PWD/dist/SpotiLyrics-Windows"}
 input=$(cd "$input" && pwd)
 (cd "$input" && sha256sum -c SHA256SUMS)
 mkdir -p dist
-output=${SPOTILYRICS_WINDOWS_INSTALLER:-"$PWD/dist/SpotiLyrics-0.3.0-windows-x64-setup.exe"}
+output=${SPOTILYRICS_WINDOWS_INSTALLER:-"$PWD/dist/SpotiLyrics-0.4.0-windows-x64-setup.exe"}
 mkdir -p "$(dirname "$output")"
 case "$OSTYPE" in
     msys*|cygwin*)

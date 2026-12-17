@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-android"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jni 0.21.1",
  "ndk",
@@ -3254,7 +3254,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-anim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "icu_segmenter",
  "rustfft",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
  "resvg",
@@ -3286,14 +3286,14 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "spotilyrics-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "find-msvc-tools",
  "image",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-lyrics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "spotilyrics-core",
  "tempfile",
@@ -3345,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-platform-android"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3355,7 +3355,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-platform-linux"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "roxmltree 0.20.0",
  "rustix 1.1.6",
@@ -3366,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-platform-macos"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-platform-windows"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "spotilyrics-core",
  "spotilyrics-platform",
@@ -3393,7 +3393,7 @@ dependencies = [
 
 [[package]]
 name = "spotilyrics-render"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "core-foundation 0.10.1",
