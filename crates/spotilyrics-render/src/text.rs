@@ -448,6 +448,20 @@ struct Layer {
     backdrop: g::Texture,
     snapshot: Snapshot,
     group: g::BindGroup,
+    viewport: [u32; 2],
+}
+
+fn reclaim_after_resize(
+    old: [u32; 2],
+    current: [u32; 2],
+    allocated: [u32; 2],
+    needed: [u32; 2],
+) -> bool {
+    // A short lyric, a gap or a disappearing translation must not cause
+    // reallocation on the next word. Reclaim only after a real resize and
+    // leave enough headroom for adjacent lines within the same viewport.
+    let area = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
+    old != current && area(allocated) >= 2 * area(needed)
 }
 pub struct Text {
     pub(crate) scrolling: bool,
@@ -606,16 +620,30 @@ impl Text {
             bottom.saturating_sub(top).max(1),
         ];
         let back_format = canvas.map_or(draw::HDR, |c| c.texture.format());
+        let size = [
+            width.next_multiple_of(64).min(maximum),
+            height.next_multiple_of(128).min(maximum),
+        ];
+        if width == 0 && self.layer.as_ref().is_some_and(|l| l.viewport != ctx.size) {
+            self.layer = None;
+        }
         if width > 0
             && self.layer.as_ref().is_none_or(|l| {
                 l.filter.size[0] < width
                     || l.filter.size[1] < height
+                    || reclaim_after_resize(l.viewport, ctx.size, l.filter.size, size)
                     || l.backdrop.width() < back_size[0]
                     || l.backdrop.height() < back_size[1]
+                    || (canvas.is_none() && l.backdrop.width() > 1)
+                    || reclaim_after_resize(
+                        l.viewport,
+                        ctx.size,
+                        [l.backdrop.width(), l.backdrop.height()],
+                        back_size,
+                    )
                     || l.backdrop.format() != back_format
             })
         {
-            let size = [width, height].map(|n| n.next_multiple_of(256).min(maximum));
             let filter = if let Some(mut layer) = self.layer.take() {
                 layer.filter.resize(ctx.device, size);
                 layer.filter
@@ -646,6 +674,7 @@ impl Text {
                 group,
                 backdrop,
                 snapshot: Snapshot::default(),
+                viewport: ctx.size,
             })
         }
         if width > 0
@@ -904,6 +933,20 @@ fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_layers_shrink_after_a_resize_but_not_between_lines() {
+        let large = [2560, 1440];
+        let small = [640, 480];
+        let allocated = [1408, 2304];
+        assert!(reclaim_after_resize(large, small, allocated, [640, 896]));
+        assert!(!reclaim_after_resize(large, large, allocated, [640, 896]));
+        assert!(!reclaim_after_resize(
+            large,
+            [2480, 1420],
+            allocated,
+            [1344, 2176]
+        ));
+    }
     #[test]
     fn backdrop_tracks_only_pixels_below_the_lyrics() {
         use crate::{Paint, Scene};
