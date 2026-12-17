@@ -8,5 +8,7 @@ publish.workspace = true
 
 [dependencies]
 spotilyrics-core.workspace = true
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
 rustfft = "6"
+unicode-script = "0.5"
 unicode-segmentation = "1"

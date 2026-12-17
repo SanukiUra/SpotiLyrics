@@ -1,5 +1,7 @@
 //! Precompute lift and emphasis when lyrics change. The highlight sweep still
 //! reads the original UTF-16 timing directly from the sheet.
+mod segment;
+
 use crate::{critical, floating_progress, glow};
 use spotilyrics_core::{Row, Sheet, byte_at_utf16};
 use std::ops::Range;
@@ -19,10 +21,7 @@ struct Word {
     end: i64,
     emphasis: bool,
 }
-fn cjk(c: char) -> bool {
-    matches!(c as u32,12352..=12543|12784..=12799|13312..=19903|19968..=40959|63744..=64255|65382..=65439|110592..=110959|131072..=205743)
-}
-fn words(row: &Row) -> Vec<Word> {
+fn source_parts(row: &Row) -> Vec<Word> {
     let mut parts = Vec::new();
     let mut from = 0;
     let mut units = 0;
@@ -46,58 +45,55 @@ fn words(row: &Row) -> Vec<Word> {
             emphasis: emphasis > 0,
         })
     }
-    if !row.text.chars().any(cjk) {
+    parts
+}
+
+fn words(row: &Row) -> Vec<Word> {
+    let parts = source_parts(row);
+    let groups = segment::groups(&row.text);
+    if groups.is_empty() {
         return parts;
     }
-    // Whitespace belongs to the preceding group. Split spans at each new word,
-    // retaining both source times for every fragment.
-    let mut boundaries = vec![0];
-    let mut space = false;
-    let mut seen = false;
-    for (i, c) in row.text.char_indices() {
-        if c.is_whitespace() {
-            space = true;
-            continue;
-        }
-        if space && seen {
-            boundaries.push(i)
-        }
-        seen = true;
-        space = false;
-    }
-    boundaries.push(row.text.len());
+    // Intersect dictionary ranges with the timed spans. An interval that
+    // crosses a word or script boundary keeps its original times on both sides.
     let mut result = Vec::<Word>::new();
-    let mut i = 0;
-    for pair in boundaries.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let merge = row.text[a..b].chars().any(cjk);
-        let first = result.len();
-        while i < parts.len() && parts[i].bytes.start < b {
-            let p = &parts[i];
-            let bytes = p.bytes.start.max(a)..p.bytes.end.min(b);
-            if merge && result.len() > first {
-                let last = result.last_mut().unwrap();
-                last.bytes.end = bytes.end;
+    let mut groups = groups.into_iter().peekable();
+    for p in parts {
+        let mut left = p.bytes.start;
+        while left < p.bytes.end {
+            while groups.next_if(|g| g.end <= left).is_some() {}
+            let group = groups.peek();
+            let inside = group.is_some_and(|g| g.contains(&left));
+            let right = match group {
+                Some(g) if inside => g.end.min(p.bytes.end),
+                Some(g) => g.start.min(p.bytes.end),
+                None => p.bytes.end,
+            };
+            if let Some(g) = group.filter(|_| inside)
+                && let Some(last) = result.last_mut()
+                && last.bytes.start >= g.start
+                && last.bytes.end == left
+            {
+                last.bytes.end = right;
                 last.start = last.start.min(p.start);
                 last.end = last.end.max(p.end);
-            } else {
+            } else if !row.text[left..right].trim().is_empty() {
                 result.push(Word {
-                    bytes,
+                    bytes: left..right,
                     start: p.start,
                     end: p.end,
-                    emphasis: false,
-                })
+                    emphasis: p.emphasis,
+                });
             }
-            if p.bytes.end > b {
-                break;
-            }
-            i += 1;
+            left = right;
         }
     }
     let count = result.len();
-    for (i, p) in result.iter_mut().enumerate() {
-        let n = row.text[p.bytes.clone()].trim().encode_utf16().count();
-        p.emphasis = p.end - p.start > 1000 && n > 0 && n <= if i + 1 == count { 7 } else { 6 };
+    for (i, w) in result.iter_mut().enumerate() {
+        let n = row.text[w.bytes.clone()].trim().encode_utf16().count();
+        w.emphasis = w.end.saturating_sub(w.start) > 1000
+            && n > 0
+            && n <= if i + 1 == count { 7 } else { 6 };
     }
     result
 }
@@ -289,12 +285,51 @@ mod tests {
             ..Default::default()
         };
         let w = words(&row);
-        assert_eq!(w.len(), 2);
-        assert_eq!(&row.text[w[0].bytes.clone()], "𠀀海 ");
-        assert_eq!((w[0].start, w[0].end, w[0].emphasis), (20, 1500, true));
-        assert_eq!(&row.text[w[1].bytes.clone()], "hello");
+        assert_eq!(w.len(), 3);
+        assert_eq!(&row.text[w[0].bytes.clone()], "𠀀");
+        assert_eq!((w[0].start, w[0].end), (20, 700));
+        assert_eq!(&row.text[w[1].bytes.clone()], "海");
+        assert_eq!(&row.text[w[2].bytes.clone()], " hello");
         assert_eq!((w[1].start, w[1].end, w[1].emphasis), (700, 1500, false));
     }
+    fn timed(text: &str) -> Row {
+        let mut offset = 0;
+        let timing = text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let len = c.len_utf16() as i64;
+                let start = i as i64 * 200;
+                let part = [offset, len, start, start + 200, 0];
+                offset += len;
+                part
+            })
+            .collect();
+        Row {
+            text: text.into(),
+            timing,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn lift_uses_word_starts_and_leaves_source_timing_intact() {
+        for (text, starts) in [
+            ("我们一起走过漫长的夜", &[0, 400, 800, 1200, 1800][..]),
+            ("僕の中に誰がいるの", &[0, 400, 800, 1200]),
+            ("나는 너를 사랑해", &[0, 600, 1200]),
+        ] {
+            let row = timed(text);
+            let got: Vec<_> = words(&row).iter().map(|w| w.start).collect();
+            assert_eq!(got, starts, "{text}");
+            let sheet = PreparedSheet::from(Sheet {
+                rows: vec![row.clone()],
+                ..Default::default()
+            });
+            assert_eq!(sheet.rows[0], row);
+        }
+    }
+
     #[test]
     fn native_scale_and_anchor() {
         assert!((shine_anchor(0., 16., 32., 2) - 1.05).abs() < 1e-5);
