@@ -21,7 +21,6 @@ pub struct LyricsStyle {
     pub blur_scale: f32,
     pub tablet: bool,
     pub translations: bool,
-    pub cjk_emphasis: bool,
     pub advanced: bool,
     pub syllables: bool,
     pub anchor: Option<f32>,
@@ -35,7 +34,6 @@ impl Default for LyricsStyle {
             blur_scale: 1.,
             tablet: false,
             translations: true,
-            cjk_emphasis: false,
             advanced: true,
             syllables: true,
             anchor: None,
@@ -653,8 +651,7 @@ impl LyricsView {
                     } else {
                         lerp(1., idle, (elapsed / 300.) as f32)
                     };
-                    main.poses =
-                        words::poses(line, ms, s.cjk_emphasis, (!on && !keep).then_some(elapsed));
+                    main.poses = words::poses(line, ms, (!on && !keep).then_some(elapsed));
                 }
             }
             scene.labels.push(main);
@@ -683,7 +680,7 @@ impl LyricsView {
                     && s.syllables
                 {
                     bg.sweep = Sweep::at(b, ms);
-                    bg.poses = words::poses(b, ms, s.cjk_emphasis, None);
+                    bg.poses = words::poses(b, ms, None);
                 } else if on {
                     bg.alpha = bg.highlight
                 }

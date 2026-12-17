@@ -13,7 +13,7 @@ On macOS, allow Automation for the running Spotify or Music app when prompted. R
 | Seek | Left or right arrow for five seconds, click a lyric for its start, or drag and release the progress bar |
 | Shuffle or repeat | S or R, when supported |
 | Browse lyrics | Scroll, then wait about 3.5 seconds to return to the current line |
-| Translation, emphasis for sustained CJK notes, timing offset | T, G, [ and ] |
+| Toggle translation, adjust timing offset | T, [ and ] |
 | Import, search or match again | Ctrl+O, Ctrl+F or Ctrl+R |
 | Settings | Gear button or Ctrl+, |
 | Floating lyrics, switch between demo and automatic playback tracking | D, Shift+D |

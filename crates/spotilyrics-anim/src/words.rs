@@ -22,7 +22,7 @@ struct Word {
 fn cjk(c: char) -> bool {
     matches!(c as u32,12352..=12543|12784..=12799|13312..=19903|19968..=40959|63744..=64255|65382..=65439|110592..=110959|131072..=205743)
 }
-fn words(row: &Row, join: bool) -> Vec<Word> {
+fn words(row: &Row) -> Vec<Word> {
     let mut parts = Vec::new();
     let mut from = 0;
     let mut units = 0;
@@ -46,7 +46,7 @@ fn words(row: &Row, join: bool) -> Vec<Word> {
             emphasis: emphasis > 0,
         })
     }
-    if !join || !row.text.chars().any(cjk) {
+    if !row.text.chars().any(cjk) {
         return parts;
     }
     // Whitespace belongs to the preceding group. Split spans at each new word,
@@ -129,7 +129,7 @@ pub fn scale_envelope(t: f64, response: f64, lead: f64) -> f64 {
     }
 }
 /// Lift in logical pixels. A release time is relative to the previous row losing focus.
-pub fn poses(row: &Row, ms: i64, join: bool, release: Option<f64>) -> Vec<Pose> {
+pub fn poses(row: &Row, ms: i64, release: Option<f64>) -> Vec<Pose> {
     let weight = release.map_or(1., |dt| {
         (1. - floating_progress(dt / 240.)) / (1. - floating_progress(0.))
     }) as f32;
@@ -137,7 +137,7 @@ pub fn poses(row: &Row, ms: i64, join: bool, release: Option<f64>) -> Vec<Pose> 
         return vec![];
     }
     let mut out = Vec::new();
-    for w in words(row, join) {
+    for w in words(row) {
         let elapsed = (ms - w.start) as f64;
         if elapsed < 0. {
             continue;
@@ -189,13 +189,12 @@ mod tests {
             timing: vec![[0, 2, 20, 700, 0], [2, 7, 700, 1500, 0]],
             ..Default::default()
         };
-        let w = words(&row, true);
+        let w = words(&row);
         assert_eq!(w.len(), 2);
         assert_eq!(&row.text[w[0].bytes.clone()], "𠀀海 ");
         assert_eq!((w[0].start, w[0].end, w[0].emphasis), (20, 1500, true));
         assert_eq!(&row.text[w[1].bytes.clone()], "hello");
         assert_eq!((w[1].start, w[1].end, w[1].emphasis), (700, 1500, false));
-        assert_eq!(words(&row, false)[0].bytes, 0..4);
     }
     #[test]
     fn native_scale_and_anchor() {
@@ -212,10 +211,10 @@ mod tests {
             timing: vec![[0, 3, 400, 2200, 1]],
             ..Default::default()
         };
-        assert!(poses(&row, 399, false, None).is_empty());
-        let p = poses(&row, 2000, false, None);
+        assert!(poses(&row, 399, None).is_empty());
+        let p = poses(&row, 2000, None);
         assert_eq!(p.len(), 3);
         assert!(p[0].lift > p[2].lift && p[0].glow > 0.);
-        assert!(poses(&row, 2400, false, Some(240.)).is_empty());
+        assert!(poses(&row, 2400, Some(240.)).is_empty());
     }
 }

@@ -28,7 +28,6 @@ pub struct Prefs {
     pub artwork_opacity: i32,
     pub artwork_blur: i32,
     pub offset: i32,
-    pub cjk_emphasis: bool,
     pub plus_lighter: bool,
     pub advanced: bool,
     pub bass: bool,
@@ -56,7 +55,6 @@ impl Default for Prefs {
             artwork_opacity: 88,
             artwork_blur: 18,
             offset: 0,
-            cjk_emphasis: false,
             plus_lighter: true,
             advanced: true,
             bass: false,
@@ -84,7 +82,6 @@ pub enum Change {
     OverlayOpacity(i32),
     OverlayBlur(i32),
     SystemBlur,
-    Emphasis,
     Light,
     Advanced,
     Bass,
@@ -115,7 +112,6 @@ impl Prefs {
             Change::SystemCjk(system) => self.system_cjk = system,
             Change::Motion => self.motion = !self.motion,
             Change::Blur => self.blur = !self.blur,
-            Change::Emphasis => self.cjk_emphasis = !self.cjk_emphasis,
             Change::Light => self.plus_lighter = !self.plus_lighter,
             Change::Advanced => self.advanced = !self.advanced,
             Change::Bass => self.bass = !self.bass,
@@ -287,6 +283,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retired_emphasis_switch_does_not_override_other_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        for value in [false, true] {
+            let old = serde_json::json!({"cjkEmphasis": value, "size": 95, "words": false});
+            fs::write(&file, old.to_string()).unwrap();
+            let prefs = read(&file).unwrap();
+            assert_eq!(prefs.size, 95);
+            assert!(!prefs.words);
+            assert!(
+                serde_json::to_value(prefs)
+                    .unwrap()
+                    .get("cjkEmphasis")
+                    .is_none()
+            );
+        }
+    }
     #[test]
     fn font_selections_are_independent_and_survive_restart() {
         let tmp = tempfile::tempdir().unwrap();

@@ -540,7 +540,6 @@ impl Ui {
                 unit: dpi,
                 tablet: grid.large_type,
                 translations: self.prefs.translation,
-                cjk_emphasis: self.prefs.cjk_emphasis,
                 font_scale: self.prefs.size as f32 / 100.,
                 blur_scale: if self.prefs.blur { 1. } else { 0. },
                 traditional: self.prefs.traditional,

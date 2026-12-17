@@ -35,7 +35,7 @@ const HELP: &str = "SpotiLyrics
   --offline   禁用歌词和封面联网请求    --desktop   同时打开桌面歌词
   --mobile    隐藏桌面工具栏，保留移动版布局
 空格 播停   ←/→ 跳转 5 秒   N/P 下首/上首   S 随机   R 循环
-T 译文   G 长音强调   [ / ] 歌词提前量   D 桌面歌词   Shift+D 演示/自动
+T 译文   [ / ] 歌词提前量   D 桌面歌词   Shift+D 演示/自动
 Ctrl+O 导入   Ctrl+F 手动匹配   Ctrl+R 重新匹配   Ctrl+, 歌词设置
 F11 全屏   H 工具栏   Esc 返回或退出
 可拖入本地歌词，点击歌词跳转，点击封面播停或横划切歌。播放仅控制本机会话。";
@@ -384,7 +384,6 @@ impl App {
             KeyCode::KeyR => p.action(Intent::Repeat),
             KeyCode::ArrowRight => p.action(Intent::Seek(p.position().saturating_add(5000))),
             KeyCode::ArrowLeft => p.action(Intent::Seek(p.position().saturating_sub(5000))),
-            KeyCode::KeyG => self.tool(events, Tool::Set(Change::Emphasis)),
             KeyCode::KeyT => self.tool(events, Tool::Set(Change::Translation)),
             KeyCode::KeyD if self.modifiers.shift_key() => {
                 let action = if p.ui.chrome.preview {

@@ -699,7 +699,6 @@ impl Ui {
                     ("远处歌词模糊", Blur, p.blur),
                     ("弹簧滚动", Advanced, p.advanced),
                     ("高光叠加", Light, p.plus_lighter),
-                    ("中日韩长音强调", Emphasis, p.cjk_emphasis),
                 ],
                 ["律动仅在本机分析系统输出的低频。", "音频不会保存或上传。"],
             ),

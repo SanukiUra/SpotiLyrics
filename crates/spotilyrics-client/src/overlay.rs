@@ -92,7 +92,7 @@ pub fn scene<'a>(session: &'a Session, sheet: &'a Sheet, p: &Prefs, frame: Frame
         if let Some(r) = row.filter(|r| p.words && !r.timing.is_empty()) {
             label.sweep = Sweep::at(r, ms);
             label.alpha = 0.42;
-            label.poses = words::poses(r, ms, p.cjk_emphasis, None);
+            label.poses = words::poses(r, ms, None);
         }
         scene.labels.push(label);
     }
