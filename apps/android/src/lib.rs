@@ -1,5 +1,5 @@
-//! Android's render HandlerThread owns the complete native state. No JNI
-//! objects or borrowed Java arrays are retained across calls.
+//! Android's render HandlerThread owns the native state and a single global
+//! wake callback. No borrowed Java arrays or local JNI references escape.
 pub use spotilyrics_platform_android::BACKEND;
 #[cfg(target_os = "android")]
 mod bridge;

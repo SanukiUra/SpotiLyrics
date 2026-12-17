@@ -22,6 +22,8 @@ internal object Native {
 
     external fun dispatch(payload: String, surface: Surface?): String?
 
+    external fun registerWake(callback: Runnable)
+
     external fun sessions(granted: Boolean, data: String)
 
     external fun samples(pcm: FloatArray, count: Int, sampleRate: Int, endNanos: Long)
@@ -38,16 +40,49 @@ internal class Engine(private val receive: (JSONObject) -> Unit) :
     private val clock = Choreographer.getInstance()
     private val queued = AtomicBoolean()
     private var active = false
+    private var sleeping = true
+    private var generation = 0L
     @Volatile private var closed = false
 
-    private fun dispatch(payload: String, surface: Surface? = null) {
+    init {
+        gpu.post { Native.registerWake { main.post { requestFrame() } } }
+    }
+
+    // Only the main looper touches the Choreographer and the generation.
+    // A reply from an older frame cannot put a newer input back to sleep.
+    private fun requestFrame() {
+        if (!active || closed) return
+        generation++
+        if (sleeping) {
+            sleeping = false
+            clock.removeFrameCallback(this)
+            clock.postFrameCallback(this)
+        }
+    }
+
+    private fun dispatch(payload: String, surface: Surface? = null, frame: Long = -1) {
         val reply = Native.dispatch(payload, surface) ?: return
         val items = JSONArray(reply)
-        main.post { if (!closed) for (i in 0 until items.length()) receive(items.getJSONObject(i)) }
+        main.post {
+            if (closed) return@post
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                if (item.optString("op") != "idle") {
+                    receive(item)
+                } else if (active && frame == generation) {
+                    clock.removeFrameCallback(this)
+                    sleeping = true
+                    val delay = item.getLong("delay")
+                    if (delay >= 0) clock.postFrameCallbackDelayed(this, delay)
+                }
+            }
+        }
     }
 
     fun submit(msg: JSONObject, surface: Surface? = null) {
-        if (!closed) gpu.post { dispatch(msg.toString(), surface) }
+        if (closed) return
+        gpu.post { dispatch(msg.toString(), surface) }
+        if (Looper.myLooper() == main.looper) requestFrame() else main.post { requestFrame() }
     }
 
     // Android's SurfaceHolder contract requires us to stop using the native
@@ -65,20 +100,29 @@ internal class Engine(private val receive: (JSONObject) -> Unit) :
             }
         )
             done.await()
+        if (msg.optString("type") != "shutdown") requestFrame()
     }
 
     fun run(enable: Boolean) {
         if (active == enable || closed) return
         active = enable
-        if (active) clock.postFrameCallback(this) else clock.removeFrameCallback(this)
+        if (active) {
+            requestFrame()
+        } else {
+            generation++
+            sleeping = true
+            clock.removeFrameCallback(this)
+        }
     }
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!active || closed) return
+        sleeping = false
         if (queued.compareAndSet(false, true)) {
+            val frame = generation
             gpu.post {
                 try {
-                    dispatch("""{"type":"frame"}""")
+                    dispatch("""{"type":"frame"}""", frame = frame)
                 } finally {
                     queued.set(false)
                 }

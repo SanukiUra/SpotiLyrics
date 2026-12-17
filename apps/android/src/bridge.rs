@@ -6,12 +6,37 @@ use jni::{
 };
 use ndk::native_window::NativeWindow;
 use serde_json::{Value, json};
+use spotilyrics_client::Wake;
 use spotilyrics_platform_android::{Media, Monitor};
 use std::{
     cell::RefCell,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
 };
-thread_local! {static APP:RefCell<Option<Runtime>>=const{RefCell::new(None)};}
+thread_local! {
+    static APP: RefCell<Option<Runtime>> = const { RefCell::new(None) };
+    static NOTIFY: RefCell<Option<Wake>> = const { RefCell::new(None) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_spotilyrics_local_Native_registerWake(
+    env: JNIEnv<'_>,
+    _: JObject<'_>,
+    callback: JObject<'_>,
+) {
+    let (Ok(vm), Ok(callback)) = (env.get_java_vm(), env.new_global_ref(callback)) else {
+        return;
+    };
+    NOTIFY.with_borrow_mut(|slot| {
+        *slot = Some(Arc::new(move || {
+            if let Ok(mut env) = vm.attach_current_thread()
+                && env.call_method(&callback, "run", "()V", &[]).is_err()
+            {
+                let _ = env.exception_clear();
+            }
+        }));
+    });
+}
 
 fn handle(
     env: &mut JNIEnv<'_>,
@@ -28,11 +53,15 @@ fn handle(
     }
     APP.with_borrow_mut(|slot| {
         if request["type"] == "shutdown" {
+            NOTIFY.with_borrow_mut(|callback| *callback = None);
             *slot = None;
             return Ok(vec![]);
         }
         if request["type"] == "init" {
-            *slot = Some(Runtime::new(&request));
+            // A cancelled lookup may outlive the activity. Only the owner
+            // thread holds a strong reference to its Java callback.
+            let wake = NOTIFY.with_borrow(|callback| callback.as_ref().map(Arc::downgrade));
+            *slot = Some(Runtime::new(&request, wake));
             return Ok(vec![]);
         }
         let Some(app) = slot.as_mut() else {

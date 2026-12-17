@@ -411,8 +411,15 @@ pub fn connect(player: Option<String>, fixed: Option<Sheet>, wake: crate::Wake) 
                 Ok((expected, intent)) => {
                     if let Some(ref b) = bus {
                         match b.send(&expected, intent) {
-                            Ok(()) if player.is_none() => selection.sent(&expected, intent),
-                            Ok(()) => (),
+                            Ok(()) => {
+                                if player.is_none() {
+                                    selection.sent(&expected, intent);
+                                }
+                                // Android drains transport commands on the render
+                                // thread before playback state can change.
+                                #[cfg(target_os = "android")]
+                                wake();
+                            }
                             Err(e) => notice = Some(format!("播放控制失败 {e:?}")),
                         }
                     }

@@ -8,12 +8,19 @@ use spotilyrics_client::{
     player::{HostAction, Player},
     prefs::{Change, Settings},
     pulse::Pulse,
-    ui::{Backdrop, Frame, Panel, Tool},
+    ui::{Backdrop, Frame, Panel, Repaint, Tool},
 };
 use spotilyrics_platform::{DesktopOverlayProvider, OverlayOptions};
 use spotilyrics_platform_android::{Media, Monitor, Overlay, Paths};
 use spotilyrics_render::{Graphics, Renderer};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 // The owned ANativeWindow reference is held by wgpu::Surface to the end
 // of device polling and swapchain destruction.
@@ -33,6 +40,7 @@ struct View {
     size: (u32, u32),
     dpi: f32,
     cover_revision: Option<u64>,
+    next: Repaint,
 }
 pub struct Runtime {
     primary: Option<View>,
@@ -48,6 +56,7 @@ pub struct Runtime {
     media_granted: bool,
     overlay_open: bool,
     started: bool,
+    dirty: Option<Arc<AtomicBool>>,
 }
 fn string(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_owned()
@@ -56,14 +65,30 @@ fn flag(v: &Value, k: &str) -> bool {
     v[k].as_bool().unwrap_or_default()
 }
 impl Runtime {
-    pub fn new(args: &Value) -> Self {
+    pub fn new(args: &Value, notify: Option<Weak<dyn Fn() + Send + Sync>>) -> Self {
         spotilyrics_render::set_android_font_locales(&string(args, "locales"));
         let paths = Paths {
             files: string(args, "files").into(),
             temporary: string(args, "cache").into(),
         };
         let (store, prefs) = Settings::new(&paths, flag(args, "offline"));
-        let mut player = Player::new(store, prefs);
+        let dirty = notify.as_ref().map(|_| Arc::new(AtomicBool::new(true)));
+        let mut player = if let (Some(notify), Some(pending)) = (notify, dirty.clone()) {
+            Player::with_wake(
+                store,
+                prefs,
+                Arc::new(move || {
+                    if !pending.swap(true, Ordering::AcqRel)
+                        && let Some(callback) = notify.upgrade()
+                    {
+                        callback();
+                    }
+                }),
+            )
+        } else {
+            // Explicit-frame hosts without a callback must keep polling.
+            Player::new(store, prefs)
+        };
         player.ui.clean = true;
         player.ui.tablet = Some(flag(args, "tablet"));
         if flag(args, "demo")
@@ -87,6 +112,7 @@ impl Runtime {
             media_granted: false,
             overlay_open: false,
             started: false,
+            dirty,
         }
     }
     fn attach(&mut self, window: Option<NativeWindow>, v: &Value) -> Result<(), String> {
@@ -129,17 +155,27 @@ impl Runtime {
                 size,
                 dpi,
                 cover_revision: None,
+                next: Repaint::Now,
             });
         }
         Ok(())
     }
     fn render(&mut self) -> Result<(), String> {
+        // Clear before polling. A completion racing this frame must schedule
+        // another one even if it arrived just after its channel was drained.
+        let dirty = self
+            .dirty
+            .as_ref()
+            .is_none_or(|d| d.swap(false, Ordering::AcqRel));
         self.player.poll();
         self.player.ui.chrome.needs_access = !self.media_granted && !self.player.ui.chrome.preview;
         let pos = self.player.position();
         let time = self.player.time();
+        let now = Instant::now();
+        let playing = self.player.session.playing;
         if self.started
             && let Some(view) = &mut self.primary
+            && (dirty || view.next.due(now))
         {
             if self.player.cover_changed {
                 view.gpu.artwork(self.player.artwork());
@@ -159,8 +195,14 @@ impl Runtime {
                 view.gpu.typography(),
             );
             view.gpu.draw(&scene, || ())?;
+            view.next = self
+                .player
+                .ui
+                .repaint(playing, view.gpu.needs_frame(), time);
         }
-        if let Some(view) = &mut self.floating {
+        if let Some(view) = &mut self.floating
+            && (dirty || view.next.due(now))
+        {
             let preview = self.player.ui.overlay_preview();
             let prefs = preview.as_ref();
             view.gpu
@@ -194,6 +236,23 @@ impl Runtime {
             };
             let scene = overlay::scene(&self.player.session, &self.player.sheet, prefs, frame);
             view.gpu.draw(&scene, || ())?;
+            view.next = Repaint::animated(playing, view.gpu.needs_frame());
+        }
+        if self.dirty.is_some() {
+            let next = self
+                .primary
+                .iter()
+                .filter(|_| self.started)
+                .chain(&self.floating)
+                .map(|v| v.next)
+                .min()
+                .unwrap_or(Repaint::Idle);
+            let delay = match next {
+                Repaint::Now => return Ok(()),
+                Repaint::At(at) => at.saturating_duration_since(Instant::now()).as_millis() as i64,
+                Repaint::Idle => -1,
+            };
+            self.events.push(json!({"op":"idle", "delay":delay}));
         }
         Ok(())
     }
@@ -288,6 +347,11 @@ impl Runtime {
         }
     }
     pub fn handle(&mut self, v: &Value, window: Option<NativeWindow>) -> Result<(), String> {
+        if v["type"] != "frame"
+            && let Some(dirty) = &self.dirty
+        {
+            dirty.store(true, Ordering::Release);
+        }
         match v["type"].as_str().unwrap_or_default() {
             "attach" => self.attach(window, v)?,
             "detach" => {
