@@ -19,8 +19,15 @@ struct Word {
     bytes: Range<usize>,
     start: i64,
     end: i64,
-    emphasis: bool,
+    kind: Kind,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Plain,
+    Sustained,
+    Semantic,
+}
+
 fn source_parts(row: &Row) -> Vec<Word> {
     let mut parts = Vec::new();
     let mut from = 0;
@@ -38,18 +45,26 @@ fn source_parts(row: &Row) -> Vec<Word> {
         };
         from = left + size;
         units = offset + len;
+        // Legacy lyric sources suppress emphasis on an isolated Han character.
+        // Restore it here, using that note's own duration, never the sum of a word.
+        let text = row.text[left..from].trim();
+        let sustained = end.saturating_sub(start) > 1000
+            && (emphasis > 0 || text.graphemes(true).count() == 1 && segment::is_cjk(text));
         parts.push(Word {
             bytes: left..from,
             start,
             end,
-            emphasis: emphasis > 0,
+            kind: if sustained {
+                Kind::Sustained
+            } else {
+                Kind::Plain
+            },
         })
     }
     parts
 }
 
-fn words(row: &Row) -> Vec<Word> {
-    let parts = source_parts(row);
+fn words(row: &Row, parts: Vec<Word>) -> Vec<Word> {
     let groups = segment::groups(&row.text);
     if groups.is_empty() {
         return parts;
@@ -82,18 +97,11 @@ fn words(row: &Row) -> Vec<Word> {
                     bytes: left..right,
                     start: p.start,
                     end: p.end,
-                    emphasis: p.emphasis,
+                    kind: if inside { Kind::Semantic } else { p.kind },
                 });
             }
             left = right;
         }
-    }
-    let count = result.len();
-    for (i, w) in result.iter_mut().enumerate() {
-        let n = row.text[w.bytes.clone()].trim().encode_utf16().count();
-        w.emphasis = w.end.saturating_sub(w.start) > 1000
-            && n > 0
-            && n <= if i + 1 == count { 7 } else { 6 };
     }
     result
 }
@@ -174,9 +182,61 @@ impl PreparedSheet {
 #[derive(Default)]
 struct Timeline(Vec<Motion>);
 
+// Only a genuine sustained source interval can supply a shine envelope.
+// Lifting a dictionary word together must not light all its syllables.
+struct Shine {
+    start: i64,
+    seconds: f64,
+    delay: f64,
+    lead: f64,
+}
+
+impl Shine {
+    fn at(&self, ms: i64) -> (f32, f32, f32) {
+        let elapsed = ms.saturating_sub(self.start) as f64 / 1000.;
+        let t = elapsed - self.delay;
+        let response = self.seconds.min(3.);
+        let expand = scale_envelope(t, response, self.lead) * (self.seconds - 1.).clamp(0., 1.);
+        (
+            critical(t, response) as f32,
+            glow(elapsed, self.seconds) as f32,
+            0.14 * expand as f32,
+        )
+    }
+}
+
+fn shines(text: &str, parts: &[Word]) -> Vec<(usize, Shine)> {
+    let mut out = Vec::new();
+    for p in parts.iter().filter(|p| p.kind == Kind::Sustained) {
+        let letters = text[p.bytes.clone()]
+            .grapheme_indices(true)
+            .filter(|(_, g)| !g.trim().is_empty());
+        let count = letters.clone().count().max(1) as f64;
+        let duration = p.end.saturating_sub(p.start) as f64;
+        let step = (duration * 0.4 / count).min(400.);
+        let seconds = duration / 1000.;
+        for (i, (offset, _)) in letters.enumerate() {
+            out.push((
+                p.bytes.start + offset,
+                Shine {
+                    start: p.start,
+                    seconds,
+                    delay: ((i + 1) as f64 * step).round_ties_even() / 1000.,
+                    lead: seconds / (count * 0.5),
+                },
+            ));
+        }
+    }
+    out
+}
+
 struct Motion {
-    word: Word,
-    glyphs: Box<[Range<usize>]>,
+    bytes: Range<usize>,
+    word: Range<usize>,
+    start: i64,
+    lift_ms: f64,
+    semantic: bool,
+    shine: Option<Shine>,
 }
 
 impl Timeline {
@@ -184,26 +244,48 @@ impl Timeline {
         if row.timing.is_empty() || row.text.len() > 4096 {
             return Self::default();
         }
-        Self(
-            words(row)
-                .into_iter()
-                .map(|word| {
-                    let glyphs = if word.emphasis {
-                        row.text[word.bytes.clone()]
-                            .grapheme_indices(true)
-                            .filter(|(_, g)| !g.trim().is_empty())
-                            .map(|(offset, g)| {
-                                let start = word.bytes.start + offset;
-                                start..start + g.len()
-                            })
-                            .collect()
-                    } else {
-                        Box::default()
-                    };
-                    Motion { word, glyphs }
-                })
-                .collect(),
-        )
+        let parts = source_parts(row);
+        let mut shines = shines(&row.text, &parts).into_iter().peekable();
+        let mut motions = Vec::with_capacity(parts.len());
+        for word in words(row, parts) {
+            let duration = word.end.saturating_sub(word.start) as f64;
+            let lift_ms = (duration.clamp(900., 1300.) * 1.76).round_ties_even();
+            if word.kind == Kind::Plain {
+                motions.push(Motion {
+                    bytes: word.bytes.clone(),
+                    word: word.bytes,
+                    start: word.start,
+                    lift_ms,
+                    semantic: false,
+                    shine: None,
+                });
+                continue;
+            }
+            let semantic = word.kind == Kind::Semantic;
+            for (i, (offset, letter)) in row.text[word.bytes.clone()]
+                .grapheme_indices(true)
+                .filter(|(_, g)| !g.trim().is_empty())
+                .enumerate()
+            {
+                let left = word.bytes.start + offset;
+                // A source can split a combining sequence that renders as one glyph.
+                // Don't let an unmatched mark block all later accents.
+                while shines.next_if(|(at, _)| *at < left).is_some() {}
+                let shine = shines.next_if(|(at, _)| *at == left).map(|(_, s)| s);
+                // A small fixed ripple travels within each word. Word starts
+                // and the syllable sweep remain on the source clock.
+                let delay = if semantic { i as i64 * 30 } else { 0 };
+                motions.push(Motion {
+                    bytes: left..left + letter.len(),
+                    word: word.bytes.clone(),
+                    start: word.start.saturating_add(delay),
+                    lift_ms,
+                    semantic,
+                    shine,
+                });
+            }
+        }
+        Self(motions)
     }
 
     /// Lift in logical pixels. Release is measured from the previous row losing focus.
@@ -215,39 +297,23 @@ impl Timeline {
             return vec![];
         }
         let mut out = Vec::with_capacity(self.0.len());
-        for Motion { word: w, glyphs } in &self.0 {
-            if ms < w.start {
+        for m in &self.0 {
+            if ms < m.start {
                 continue;
             }
-            let elapsed = ms.saturating_sub(w.start) as f64;
-            let duration = w.end.saturating_sub(w.start).max(1) as f64;
-            if !w.emphasis {
-                let t = elapsed / (duration.clamp(900., 1300.) * 1.76).round_ties_even();
-                out.push(Pose {
-                    word: w.bytes.clone(),
-                    bytes: w.bytes.clone(),
-                    lift: 4. * weight * floating_progress(t) as f32,
-                    glow: 0.,
-                    scale: 1.,
-                });
-                continue;
-            }
-            let count = glyphs.len().max(1) as f64;
-            let step = (duration * 0.4 / count).min(400.);
-            let seconds = duration / 1000.;
-            let lead = seconds / (count * 0.5);
-            let response = seconds.min(3.);
-            for (i, bytes) in glyphs.iter().enumerate() {
-                let t = (elapsed - ((i + 1) as f64 * step).round_ties_even()) / 1000.;
-                let expand = scale_envelope(t, response, lead) * (seconds - 1.).clamp(0., 1.);
-                out.push(Pose {
-                    bytes: bytes.clone(),
-                    lift: 4. * weight * critical(t, response) as f32,
-                    glow: weight * glow(elapsed / 1000., seconds) as f32,
-                    scale: 1. + 0.14 * expand as f32 * weight,
-                    word: w.bytes.clone(),
-                });
-            }
+            let (accent_lift, glow, expand) = m.shine.as_ref().map_or((0., 0., 0.), |s| s.at(ms));
+            let lift = if m.semantic || m.shine.is_none() {
+                floating_progress(ms.saturating_sub(m.start) as f64 / m.lift_ms) as f32
+            } else {
+                accent_lift
+            };
+            out.push(Pose {
+                word: m.word.clone(),
+                bytes: m.bytes.clone(),
+                lift: 4. * weight * lift,
+                glow: weight * glow,
+                scale: 1. + weight * expand,
+            });
         }
         out
     }
@@ -284,13 +350,13 @@ mod tests {
             timing: vec![[0, 2, 20, 700, 0], [2, 7, 700, 1500, 0]],
             ..Default::default()
         };
-        let w = words(&row);
+        let w = words(&row, source_parts(&row));
         assert_eq!(w.len(), 3);
         assert_eq!(&row.text[w[0].bytes.clone()], "𠀀");
         assert_eq!((w[0].start, w[0].end), (20, 700));
         assert_eq!(&row.text[w[1].bytes.clone()], "海");
         assert_eq!(&row.text[w[2].bytes.clone()], " hello");
-        assert_eq!((w[1].start, w[1].end, w[1].emphasis), (700, 1500, false));
+        assert_eq!((w[1].start, w[1].end), (700, 1500));
     }
     fn timed(text: &str) -> Row {
         let mut offset = 0;
@@ -320,7 +386,10 @@ mod tests {
             ("나는 너를 사랑해", &[0, 600, 1200]),
         ] {
             let row = timed(text);
-            let got: Vec<_> = words(&row).iter().map(|w| w.start).collect();
+            let got: Vec<_> = words(&row, source_parts(&row))
+                .iter()
+                .map(|w| w.start)
+                .collect();
             assert_eq!(got, starts, "{text}");
             let sheet = PreparedSheet::from(Sheet {
                 rows: vec![row.clone()],
@@ -328,6 +397,64 @@ mod tests {
             });
             assert_eq!(sheet.rows[0], row);
         }
+    }
+
+    #[test]
+    fn short_notes_ripple_without_creating_a_sustained_note() {
+        let mut row = timed("世界你好");
+        for (i, note) in row.timing.iter_mut().enumerate() {
+            note[2] = i as i64 * 650;
+            note[3] = note[2] + 650;
+        }
+        let line = Timeline::new(&row);
+        assert_eq!(line.poses(29, None).len(), 1);
+        let pair = line.poses(30, None);
+        assert_eq!(pair.len(), 2);
+        assert_eq!(pair[0].word, pair[1].word);
+        assert!(pair[0].lift > pair[1].lift);
+        assert_eq!(line.poses(1299, None).len(), 2);
+        assert_eq!(line.poses(1300, None).len(), 3);
+        assert!(
+            line.poses(900, None)
+                .iter()
+                .all(|p| p.glow == 0. && p.scale == 1.)
+        );
+    }
+
+    #[test]
+    fn sustained_han_uses_its_own_envelope_inside_a_word() {
+        let mut row = timed("世界");
+        row.timing[1][3] = 2000;
+        let line = Timeline::new(&row);
+        assert!(line.poses(190, None).iter().all(|p| p.glow == 0.));
+        let p = line.poses(1100, None);
+        assert_eq!(p[0].word, p[1].word);
+        assert_eq!((p[0].glow, p[0].scale), (0., 1.));
+        assert_eq!(p[1].glow, glow(0.9, 1.8) as f32);
+        assert!(p[1].scale > 1.);
+    }
+
+    #[test]
+    fn mixed_scripts_preserve_provider_syllables_and_visual_order() {
+        let row = Row {
+            text: "世界daylight".into(),
+            timing: vec![
+                [0, 1, 0, 300, 0],
+                [1, 1, 300, 500, 0],
+                [2, 3, 500, 680, 0],
+                [5, 5, 680, 2200, 1],
+            ],
+            ..Default::default()
+        };
+        let line = Timeline::new(&row);
+        let before = line.poses(679, None);
+        assert_eq!(before.len(), 3);
+        assert_eq!(&row.text[before[2].bytes.clone()], "day");
+        let after = line.poses(1600, None);
+        assert!(after.windows(2).all(|p| p[0].bytes.end <= p[1].bytes.start));
+        assert!(after[..3].iter().all(|p| p.glow == 0.));
+        assert!(after[3..].iter().all(|p| p.glow > 0.));
+        assert_eq!(line.poses(679, None), before);
     }
 
     #[test]

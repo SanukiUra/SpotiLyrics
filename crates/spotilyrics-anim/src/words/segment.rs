@@ -24,6 +24,10 @@ fn script(grapheme: &str) -> Option<Run> {
     }
 }
 
+pub(super) fn is_cjk(grapheme: &str) -> bool {
+    script(grapheme).is_some()
+}
+
 pub(super) fn groups(text: &str) -> Vec<Range<usize>> {
     let mut groups = Vec::new();
     if text.is_ascii() {
@@ -84,14 +88,17 @@ fn dictionary_groups(run: &str, base: usize, out: &mut Vec<Range<usize>>) {
             // A particle may consume the first kana of the following word.
             // Only move it back if the remainder and the isolated kana form
             // a dictionary word, e.g. 誰 | がい | る → 誰が | いる.
-            if let Some(tail) = token.strip_prefix(['が', 'は', 'を'])
-                && !tail.is_empty()
+            if let Some(particle @ ("が" | "は" | "を")) = token.graphemes(true).next()
+                && token.len() > particle.len()
                 && let Some(&next) = breaks.peek()
                 && run[end..next].chars().count() == 1
                 && run[end..next].starts_with(|c: char| c.script() == Script::Hiragana)
-                && DICTIONARY.segment_str(&run[end - tail.len()..next]).count() == 2
+                && DICTIONARY
+                    .segment_str(&run[start + particle.len()..next])
+                    .count()
+                    == 2
             {
-                start = end - tail.len();
+                start += particle.len();
                 previous.end = base + start;
                 end = next;
                 breaks.next();

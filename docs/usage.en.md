@@ -38,6 +38,8 @@ Use `--version` for the build ID. The diagnostic output lists fonts, session cap
 
 ## Choosing lyrics
 
+With 逐字高亮 enabled, both the main window and floating lyrics follow the original timestamps for highlighting. SpotiLyrics groups Chinese and Japanese words offline, keeps Japanese particles with the preceding word when possible, and uses spaces to group Korean lyrics. Characters rise in a gentle ripple within each word. Sustained notes automatically glow and expand. Several short notes in the same word do not trigger that effect.
+
 SpotiLyrics checks the title, artist, recording version and duration. When names differ across languages, it can look up aliases, artist credits and bilingual album titles on QQ Music and NetEase Cloud Music.
 
 For the same recording, SpotiLyrics prefers word-synced lyrics with translations and compares how many lines have both. Turning off 逐字高亮 removes word timing from the comparison. When match confidence and quality are equal, your preferred source wins the tie. The available sources are QQ Music, NetEase Cloud Music, Kugou, Musixmatch and LRCLIB.
