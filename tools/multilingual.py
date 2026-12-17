@@ -12,11 +12,14 @@ import tempfile
 
 
 TRACKS = (
-    ("Turtles", "Come On", 209373),
-    ("少女時代", "Gee", 202200),
-    ("少女時代", "Into the new world", 265822),
-    ("DaijimanBrotherBand", "それが大事", 322850),
-    ("ZUTOMAYO", "あいつら全員同窓会", 254533),
+    ("Turtles", "Come On", 209373, ""),
+    ("少女時代", "Gee", 202200, ""),
+    ("少女時代", "Into the new world", 265822, ""),
+    ("DaijimanBrotherBand", "それが大事", 322850, ""),
+    ("ZUTOMAYO", "あいつら全員同窓会", 254533, ""),
+    # Keep the session's shortened clock and actual credits intact.
+    ("Charlie Puth", "We Don't Talk Anymore (feat. Selena Gomez)", 207707, "Nine Track Mind"),
+    ("BOL4", "You(=I)", 159478, "Full Album RED PLANET"),
 )
 
 
@@ -43,8 +46,8 @@ def main():
     args = parser.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory() as cache:
-        for artist, title, duration in TRACKS:
-            query = {"title": title, "artists": [artist], "preferred": args.preferred}
+        for artist, title, duration, album in TRACKS:
+            query = {"title": title, "artists": [artist], "album": album, "preferred": args.preferred}
             if not args.no_duration:
                 query["duration"] = duration
             try:

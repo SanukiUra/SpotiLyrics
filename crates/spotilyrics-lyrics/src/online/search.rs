@@ -25,11 +25,6 @@ fn same_credit(a: &Credit, b: &Credit) -> bool {
     }
 }
 
-fn exact_track(q: &Query, hit: &Candidate) -> bool {
-    score::title_score(&q.title, hit) == Some(7)
-        && (q.duration == 0 || hit.duration == 0 || q.duration.abs_diff(hit.duration) < 3500)
-}
-
 fn different_scripts(a: &str, b: &str) -> bool {
     static EAST_ASIAN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]").unwrap());
@@ -78,13 +73,14 @@ fn album_credit(requested: &str, native: &str, album: &str) -> bool {
 
 // An exact alias is authoritative. Some QQ artist results have no alias,
 // only a localized name and a numeric ID. Require the artist and track
-// searches to agree, including the title, edition and known duration.
+// searches to agree on the artist ID, title and edition. Recording times
+// are assessed exactly once, after resolving the performer.
 pub(super) fn confirm(q: &Query, hits: &mut [Candidate], directory: &[Credit]) {
     let Some(original) = q.artists.first() else {
         return;
     };
     for hit in hits {
-        let exact = exact_track(q, hit);
+        let exact = score::title_score(&q.title, hit) == Some(7);
         let solo = hit.credits.len() == 1;
         for artist in &mut hit.credits {
             let listed = directory.iter().enumerate().any(|(i, a)| {

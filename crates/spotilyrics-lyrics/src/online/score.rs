@@ -31,62 +31,122 @@ pub(super) fn order(q: &Query, hit: &Candidate) -> (Reverse<Grade>, bool, u64) {
     let other_album = !q.album.is_empty() && norm(&q.album) != norm(&hit.album);
     (Reverse(hit.grade), other_album, delta)
 }
-pub fn rank(q: &Query, hit: &Candidate) -> Grade {
-    let Some(title) = title_score(&q.title, hit) else {
-        return Grade::NoMatch;
-    };
-    if q.duration != 0
-        && hit.duration != 0
-        && q.duration.abs_diff(hit.duration) > (q.duration / 25).clamp(4500, 10_000)
-    {
-        return Grade::NoMatch;
+// Metadata can establish the recording even when a player reports a shortened
+// duration. Keep the two decisions separate: a clock is not an artist alias.
+pub(super) struct Identity {
+    title: u8,
+    vocals: Option<u8>,
+    album: Option<u8>,
+    album_artist: Option<u8>,
+    pub strong: bool,
+}
+
+impl Identity {
+    pub fn compare(q: &Query, hit: &Candidate) -> Result<Self, Grade> {
+        let title = title_score(&q.title, hit).ok_or(Grade::NoMatch)?;
+        let requested = artist_keys(&q.artists);
+        let credits = artist_keys(&credited_artists(q, hit));
+        let vocals = artist(&requested, &credits);
+        if vocals == Some(0) || title == 0 {
+            return Err(Grade::VeryLow);
+        }
+        // A shared guest credit is not evidence that two different leads
+        // recorded the same song. Allow a catalog to reorder the full cast.
+        let lead = requested.first().is_some_and(|v| credits.contains(v));
+        if !lead && requested.len() > 1 && !credits.is_empty() {
+            return Err(Grade::VeryLow);
+        }
+        let album = name(&q.album, &hit.album);
+        let album_artist = if hit.artists == hit.album_artists {
+            vocals
+        } else {
+            artist(&requested, &artist_keys(&hit.album_artists))
+        };
+        // A fuzzy title resemblance must never rescue a bad time match.
+        let strong = lead
+            && vocals.is_some_and(|v| v >= 4)
+            && (title == 7
+                || (title == 6 && same_featured_title(&norm(&q.title), &norm(&hit.title))));
+        Ok(Self {
+            title,
+            vocals,
+            album,
+            album_artist,
+            strong,
+        })
     }
-    let performers = credited_artists(q, hit);
-    let vocals = artist(&q.artists, &performers);
-    // A shared title and duration alone cannot identify a performer. Keep
-    // conflicting hits in the picker, but do not auto-select a cover.
-    if vocals == Some(0) || title == 0 {
-        return Grade::VeryLow;
+
+    pub fn same_album(&self) -> bool {
+        self.album == Some(7)
     }
-    let album = name(&q.album, &hit.album);
-    let album_artist = if hit.artists == hit.album_artists {
-        vocals
-    } else {
-        artist(&q.artists, &hit.album_artists)
-    };
-    let elapsed = duration(q.duration, hit.duration);
-    let mut score = f64::from(title + vocals.unwrap_or(0));
-    let mut available = 14.;
-    for (v, weight) in [(album, 0.4), (album_artist, 0.2), (elapsed, 1.)] {
-        if let Some(n) = v {
-            available += 7. * weight;
-            score += f64::from(n) * weight
+
+    // A missing optional field does not dilute positive evidence.
+    fn weighted(&self, elapsed: Option<u8>) -> Grade {
+        let mut score = f64::from(self.title + self.vocals.unwrap_or(0));
+        let mut available = 14.;
+        for (v, weight) in [(self.album, 0.4), (self.album_artist, 0.2), (elapsed, 1.)] {
+            if let Some(n) = v {
+                available += 7. * weight;
+                score += f64::from(n) * weight
+            }
+        }
+        let score = score * 25.2 / available;
+        let grade = if score > 21. {
+            Grade::Perfect
+        } else if score > 19. {
+            Grade::VeryHigh
+        } else if score > 17. {
+            Grade::High
+        } else if score > 15. {
+            Grade::PrettyHigh
+        } else if score > 11. {
+            Grade::Medium
+        } else if score > 8. {
+            Grade::Low
+        } else if score > 3. {
+            Grade::VeryLow
+        } else {
+            Grade::NoMatch
+        };
+        if self.title < 4 || self.vocals.is_some_and(|v| v < 4) {
+            grade.min(Grade::Low)
+        } else if elapsed == Some(0) {
+            grade.min(Grade::Medium)
+        } else {
+            grade
         }
     }
-    let score = score * 25.2 / available;
-    let grade = if score > 21. {
-        Grade::Perfect
-    } else if score > 19. {
-        Grade::VeryHigh
-    } else if score > 17. {
-        Grade::High
-    } else if score > 15. {
-        Grade::PrettyHigh
-    } else if score > 11. {
-        Grade::Medium
-    } else if score > 8. {
-        Grade::Low
-    } else if score > 3. {
-        Grade::VeryLow
-    } else {
-        Grade::NoMatch
-    };
-    if title < 4 || vocals.is_some_and(|v| v < 4) {
-        grade.min(Grade::Low)
-    } else if elapsed == Some(0) {
-        grade.min(Grade::Medium)
-    } else {
-        grade
+
+    pub fn grade(&self, player: u64, catalog: u64) -> Grade {
+        let elapsed = duration(player, catalog);
+        if elapsed != Some(0) {
+            return self.weighted(elapsed);
+        }
+
+        let delta = player.abs_diff(catalog);
+        if self.strong && self.same_album() && plausible_drift(player, catalog) {
+            // Same edition, title, lead and album. Do not give a perfect
+            // timing score for uncertain metadata, or change the session clock.
+            return self.weighted(None).min(Grade::PrettyHigh);
+        }
+        if delta > (player / 25).clamp(4500, 10_000) {
+            return Grade::NoMatch;
+        }
+        self.weighted(elapsed)
+    }
+}
+
+// Never let plausible metadata override a preview, a long edit or a different
+// master. Bound disagreement both proportionally for short tracks and in
+// absolute terms for extended recordings.
+pub(super) fn plausible_drift(a: u64, b: u64) -> bool {
+    a.abs_diff(b) <= (a.min(b) / 10).clamp(3500, 15_000)
+}
+
+pub fn rank(q: &Query, hit: &Candidate) -> Grade {
+    match Identity::compare(q, hit) {
+        Ok(identity) => identity.grade(q.duration, hit.duration),
+        Err(grade) => grade,
     }
 }
 fn duration(a: u64, b: u64) -> Option<u8> {
@@ -165,6 +225,16 @@ fn pieces(s: &str) -> impl Iterator<Item = &str> {
         .map(str::trim)
         .filter(|part| !part.is_empty())
 }
+fn same_featured_title(a: &str, b: &str) -> bool {
+    static CREDIT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?:\((?:feat(?:uring)?|ft|with)\.?\s+[^()]+\)|\s+(?:feat(?:uring)?|ft)\.?\s+.+)$",
+        )
+        .unwrap()
+    });
+    let (x, y) = (CREDIT.replace(a, ""), CREDIT.replace(b, ""));
+    !x.is_empty() && x == y && (x == a || y == b)
+}
 pub(super) fn title_score(requested: &str, hit: &Candidate) -> Option<u8> {
     let q = norm(requested);
     let title = norm(&hit.title);
@@ -179,6 +249,9 @@ pub(super) fn title_score(requested: &str, hit: &Candidate) -> Option<u8> {
     let exact = |alias: &str| alias == q || pieces(alias).any(|p| p == q && !EDITIONS.is_match(p));
     if exact(&title) || hit.titles.iter().any(|s| exact(&norm(s))) {
         return Some(7);
+    }
+    if same_featured_title(&q, &title) {
+        return Some(6);
     }
     name(&q, &title)
 }
@@ -290,14 +363,16 @@ fn name(a: &str, b: &str) -> Option<u8> {
         0
     })
 }
-fn artist(a: &[String], b: &[String]) -> Option<u8> {
-    let norm_all = |v: &[String]| {
-        v.iter()
-            .map(|s| artist_key(s))
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-    };
-    let (l, r) = (norm_all(a), norm_all(b));
+fn artist_keys(v: &[String]) -> Vec<String> {
+    static GUEST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s+(?:feat(?:uring)?|ft)\.?\s+").unwrap());
+    v.iter()
+        .flat_map(|s| GUEST.split(s))
+        .map(artist_key)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+fn artist(l: &[String], r: &[String]) -> Option<u8> {
     let (m, n) = (l.len(), r.len());
     if m == 0 || n == 0 {
         return None;

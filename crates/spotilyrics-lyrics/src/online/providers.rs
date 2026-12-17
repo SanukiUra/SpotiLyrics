@@ -690,6 +690,81 @@ mod tests {
     }
 
     #[test]
+    fn album_and_performer_identify_a_recording_with_a_short_session_clock() {
+        let mut q = query("Charlie Puth", "We Don't Talk Anymore (feat. Selena Gomez)");
+        q.album = "Nine Track Mind".into();
+        q.duration = 207_707;
+        let original = song(
+            &json!({
+                "title":"We Don't Talk Anymore",
+                "singer":[{"name":"Charlie Puth"},{"name":"Selena Gomez"}],
+                "album":{"title":"Nine Track Mind"}, "interval":217
+            }),
+            true,
+        );
+        assert!(rank(&q, &original) >= Grade::PrettyHigh);
+        for t in [
+            "We Don't Talk Anymore (Live)",
+            "We Don't Talk Anymore (Remix)",
+            "Attention",
+        ] {
+            let mut other = original.clone();
+            other.title = t.into();
+            assert!(rank(&q, &other) < Grade::Low);
+        }
+        let mut other = original.clone();
+        other.artists[0] = "Cover Artist".into();
+        other.credits.clear();
+        assert!(rank(&q, &other) < Grade::Low);
+        other = original.clone();
+        other.duration = 30_000;
+        assert!(rank(&q, &other) < Grade::Low);
+        other.duration = 271_000;
+        assert!(rank(&q, &other) < Grade::Low);
+        q.artists = vec!["Charlie Puth feat. Selena Gomez".into()];
+        assert!(rank(&q, &original) >= Grade::PrettyHigh);
+        q.artists = vec!["Charlie Puth".into(), "Selena Gomez".into()];
+        assert!(rank(&q, &original) >= Grade::PrettyHigh);
+        other.duration = 217_000;
+        other.artists[0] = "Cover Artist".into();
+        other.credits.clear();
+        assert!(
+            rank(&q, &other) < Grade::Low,
+            "the guest alone is not the lead"
+        );
+        assert_eq!(q.duration, 207_707);
+    }
+
+    #[test]
+    fn inferred_artist_credit_is_independent_of_the_playback_clock() {
+        let mut q = query("BOL4", "You(=I)");
+        q.album = "Full Album RED PLANET".into();
+        let artist = json!({"name":"脸红的思春期","id":101});
+        let entry = song(
+            &json!({
+                "title":"You (=I)", "singer":[artist],
+                "album":{"title":"Full Album RED PLANET"}, "interval":169
+            }),
+            true,
+        );
+        let directory = [credit(&artist)];
+        for duration in [159_478, 162_499, 162_500, 165_500, 165_501, 169_478, 0] {
+            q.duration = duration;
+            let mut hits = [entry.clone(), entry.clone(), entry.clone()];
+            hits[1].credits[0].id = "202".into();
+            hits[2].title = "You (=I) (0.8x)".into();
+            super::super::search::confirm(&q, &mut hits, &directory);
+            assert!(
+                hits[0].grade >= Grade::PrettyHigh,
+                "{duration} {:?}",
+                hits[0].grade
+            );
+            assert!(hits[1..].iter().all(|h| h.grade < Grade::Low));
+            assert_eq!(hits[0].artists, ["脸红的思春期"]);
+        }
+    }
+
+    #[test]
     fn speed_edits_and_symbolic_titles_are_distinct_recordings_even_without_a_clock() {
         let mut q = query("脸红的思春期", "You(=I)");
         let make = |title: &str| {
