@@ -10,7 +10,11 @@ pub struct Output {
     active: bool,
 }
 impl Output {
-    pub fn start(&mut self, backend: Box<dyn AudioPulseProvider + Send>) {
+    pub fn start(
+        &mut self,
+        backend: Box<dyn AudioPulseProvider + Send>,
+        wake: spotilyrics_client::Wake,
+    ) {
         if self.pending.is_some() || self.active {
             return;
         }
@@ -21,7 +25,9 @@ impl Output {
         std::thread::spawn(move || {
             let mut pulse = Pulse::default();
             let result = pulse.start(backend).map(|()| pulse);
-            let _ = tx.send(result);
+            if tx.send(result).is_ok() {
+                wake();
+            }
         });
     }
     pub fn poll(&mut self) -> Result<()> {
@@ -72,10 +78,13 @@ mod tests {
         let (grant, rx) = mpsc::channel();
         let (tx, stopped) = mpsc::channel();
         let mut monitor = Output::default();
-        monitor.start(Box::new(DelayedTap {
-            grant: rx,
-            stopped: tx,
-        }));
+        monitor.start(
+            Box::new(DelayedTap {
+                grant: rx,
+                stopped: tx,
+            }),
+            std::sync::Arc::new(|| {}),
+        );
         monitor.poll().unwrap();
         assert!(monitor.pending.is_some() && !monitor.active);
         monitor.stop();

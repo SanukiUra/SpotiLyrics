@@ -7,12 +7,12 @@ use spotilyrics_client::{
     media,
     player::{HostAction, Player},
     prefs::{Change, Prefs, Settings},
-    ui::{Frame, Panel, Tool},
+    ui::{Frame, Panel, Repaint, Tool},
 };
 use spotilyrics_core::Intent;
 use spotilyrics_platform::{DesktopOverlayProvider, OverlayOptions};
 use spotilyrics_render::{Graphics, Renderer};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
@@ -60,6 +60,9 @@ fn drawable(window: &Window) -> bool {
 }
 
 struct App {
+    wake: spotilyrics_client::Wake,
+    next: Repaint,
+    occluded: bool,
     // Drop consumers and wait for their queues while display handles are valid.
     gpu: Option<Renderer>,
     overlay: Option<float::Floating>,
@@ -80,6 +83,12 @@ struct App {
     overlay_test: Option<OverlayTest>,
 }
 impl App {
+    fn invalidate(&mut self) {
+        self.next = Repaint::Now;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.next = Repaint::Now;
+        }
+    }
     fn shutdown(&mut self) {
         self.player.ui.cancel();
         self.gpu = None;
@@ -121,6 +130,7 @@ impl App {
         Ok(())
     }
     fn overlay(&mut self, events: &ActiveEventLoop, enable: bool) {
+        self.invalidate();
         let options = OverlayOptions {
             click_through: self.player.ui.prefs.overlay_click_through,
             topmost: true,
@@ -153,7 +163,7 @@ impl App {
         let backend = spotilyrics_platform_windows::Monitor::default();
         #[cfg(target_os = "macos")]
         let backend = spotilyrics_platform_macos::Monitor::default();
-        self.pulse.start(Box::new(backend));
+        self.pulse.start(Box::new(backend), self.wake.clone());
     }
     fn poll_audio(&mut self) {
         if let Err(e) = self.pulse.poll() {
@@ -195,7 +205,7 @@ impl App {
             Some(HostAction::Bass(enable)) => self.audio(enable),
             Some(HostAction::Open) => {
                 if self.picker.is_none() {
-                    self.picker = Some(Picker::start(self.player.track_epoch()));
+                    self.picker = Some(Picker::start(self.player.track_epoch(), self.wake.clone()));
                 }
             }
             None => (),
@@ -212,21 +222,17 @@ impl App {
                 .as_ref()
                 .map_or(0, |_| self.player.ui.overlay_preview().backdrop_radius()),
         );
-        if self.picker.as_ref().is_some_and(Picker::done) {
-            let dialog = self.picker.take().unwrap();
-            let epoch = dialog.epoch;
-            if let Some(path) = dialog.result() {
-                if epoch == self.player.track_epoch() {
-                    self.player.import(path);
-                } else {
-                    self.player.ui.chrome.message("曲目已切换，请重新选择歌词");
-                }
+        if let Some((epoch, path)) = Picker::take(&mut self.picker) {
+            if epoch == self.player.track_epoch() {
+                self.player.import(path);
+            } else {
+                self.player.ui.chrome.message("曲目已切换，请重新选择歌词");
             }
         }
         self.poll_audio();
     }
     fn main_drawable(&self) -> bool {
-        self.gpu.is_some() && self.window.as_ref().is_some_and(|w| drawable(w))
+        !self.occluded && self.gpu.is_some() && self.window.as_ref().is_some_and(|w| drawable(w))
     }
     fn redraw(&mut self, events: &ActiveEventLoop, floating: bool) {
         // On Windows, winit interrupts its PeekMessage loop after each
@@ -234,9 +240,12 @@ impl App {
         // topmost overlay win forever. Whichever HWND wakes us, submit the
         // visible pair at one playback timestamp. On other systems each
         // compositor callback belongs to its own surface (notably Wayland).
-        let main = (!floating || cfg!(windows)) && self.main_drawable();
-        let overlay = (floating || cfg!(windows))
-            && self.overlay.as_ref().is_some_and(float::Floating::drawable);
+        let now = Instant::now();
+        let main = (!floating || cfg!(windows) && self.next.due(now)) && self.main_drawable();
+        let overlay = self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| (floating || cfg!(windows) && o.next.due(now)) && o.drawable());
         if !main && !overlay {
             return;
         }
@@ -294,7 +303,12 @@ impl App {
             let r = self.player.ui.chrome.input_rect;
             w.set_ime_cursor_area(PhysicalPosition::new(r.x, r.y), PhysicalSize::new(r.w, r.h));
         }
-        gpu.draw(&scene, || w.pre_present_notify())
+        gpu.draw(&scene, || w.pre_present_notify())?;
+        self.next = self
+            .player
+            .ui
+            .repaint(self.player.session.playing, gpu.needs_frame(), time);
+        Ok(())
     }
     fn pointer_up(&mut self, events: &ActiveEventLoop) {
         if let Some(i) = self.player.ui.up(self.player.session.track.duration) {
@@ -455,7 +469,11 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+        self.invalidate();
+    }
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.invalidate();
         if self.window.is_none() {
             let icon = winit::window::Icon::from_rgba(
                 spotilyrics_client::art::icon(96).into_raw(),
@@ -504,24 +522,54 @@ impl ApplicationHandler for App {
         self.shutdown();
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        events.set_control_flow(ControlFlow::Wait);
+        let now = Instant::now();
+        let mut deadline = Repaint::Idle;
+        let mut schedule = |window: &Window, next: Repaint| {
+            if next.due(now) {
+                window.request_redraw();
+                true
+            } else {
+                deadline = deadline.min(next);
+                false
+            }
+        };
+        let mut paired = false;
         if let Some(window) = &self.window
             && self.main_drawable()
         {
-            window.request_redraw();
             // One WM_PAINT paces the pair. A minimized/suspended main
             // yields immediately to the always-on-top HWND.
-            if cfg!(windows) {
-                return;
-            }
+            paired = schedule(window, self.next) && cfg!(windows);
         }
-        if let Some(overlay) = &self.overlay
+        if !paired
+            && let Some(overlay) = &self.overlay
             && overlay.drawable()
         {
-            overlay.window.request_redraw();
+            schedule(&overlay.window, overlay.next);
         }
+        events.set_control_flow(match deadline {
+            Repaint::At(at) => ControlFlow::WaitUntil(at),
+            _ => ControlFlow::Wait,
+        });
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Occluded(_)
+                | WindowEvent::Focused(_)
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::DroppedFile(_)
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::Touch(_)
+                | WindowEvent::MouseWheel { .. }
+        ) {
+            self.invalidate();
+        }
         if self.overlay.as_ref().is_some_and(|o| o.window.id() == id) {
             if matches!(event, WindowEvent::RedrawRequested) {
                 return self.redraw(events, true);
@@ -560,6 +608,7 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => self.exit(events),
+            WindowEvent::Occluded(hidden) => self.occluded = hidden,
             WindowEvent::Resized(size) => {
                 if let Err(e) = self.resize((size.width, size.height)) {
                     self.fail(events, e);
@@ -743,7 +792,11 @@ pub fn run() -> Result<(), String> {
     let mut event_loop = EventLoop::new().map_err(|e| e.to_string())?;
 
     let (store, prefs) = settings(offline);
-    let mut controller = Player::new(store, prefs);
+    let proxy = event_loop.create_proxy();
+    let wake: spotilyrics_client::Wake = Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
+    let mut controller = Player::with_wake(store, prefs, wake.clone());
     controller.ui.clean = mobile;
     if demo || (lyrics.is_some() && player.is_none()) {
         controller.preview(media::demo(lyrics.as_deref())?, paused, initial_ms);
@@ -755,9 +808,12 @@ pub fn run() -> Result<(), String> {
         controller.connect(player, fixed);
     }
     let mut app = App {
+        next: Repaint::Now,
+        occluded: false,
+        wake: wake.clone(),
         gpu: None,
         overlay: None,
-        backdrop: backdrop::Controller::new(),
+        backdrop: backdrop::Controller::new(wake),
         graphics: Graphics::default(),
         window: None,
         player: controller,

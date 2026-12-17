@@ -1,25 +1,35 @@
-use std::{path::PathBuf, sync::mpsc, thread::JoinHandle};
+use std::{path::PathBuf, sync::mpsc};
 
 pub struct Picker {
     pub epoch: u64,
-    thread: Option<JoinHandle<Option<PathBuf>>>,
+    result: mpsc::Receiver<Option<PathBuf>>,
     cancel: mpsc::Sender<()>,
 }
 impl Picker {
-    pub fn start(epoch: u64) -> Self {
+    pub fn start(epoch: u64, wake: spotilyrics_client::Wake) -> Self {
         let (cancel, rx) = mpsc::channel();
-        let thread = Some(std::thread::spawn(move || pick(rx)));
+        let (tx, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            if tx.send(pick(rx)).is_ok() {
+                wake();
+            }
+        });
         Self {
             epoch,
-            thread,
+            result,
             cancel,
         }
     }
-    pub fn done(&self) -> bool {
-        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
-    }
-    pub fn result(mut self) -> Option<PathBuf> {
-        self.thread.take()?.join().ok().flatten()
+    pub fn take(dialog: &mut Option<Self>) -> Option<(u64, PathBuf)> {
+        let picker = dialog.as_ref()?;
+        let path = match picker.result.try_recv() {
+            Ok(path) => path,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        let epoch = picker.epoch;
+        *dialog = None;
+        path.map(|path| (epoch, path))
     }
 }
 impl Drop for Picker {

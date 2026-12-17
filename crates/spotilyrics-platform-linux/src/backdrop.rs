@@ -17,7 +17,7 @@ pub struct GnomeBackdrop {
     desired: Option<u32>,
 }
 impl GnomeBackdrop {
-    pub fn connect() -> Self {
+    pub fn connect(wake: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel::<Option<u32>>();
         let available = Arc::new(AtomicBool::new(false));
         let status = available.clone();
@@ -58,7 +58,9 @@ impl GnomeBackdrop {
                     connection = None;
                 }
                 let supported = active == Some(true);
-                status.store(supported, Ordering::Relaxed);
+                if status.swap(supported, Ordering::Relaxed) != supported {
+                    wake();
+                }
                 applied = if supported && !retry { desired } else { None };
                 let delay = if retry {
                     Duration::from_millis(150)

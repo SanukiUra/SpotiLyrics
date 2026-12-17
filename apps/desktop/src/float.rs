@@ -1,6 +1,11 @@
 //! The overlay's surface follows the same suspension and teardown rules
 //! as the primary window. Dropping an overlay never ends a media session.
-use spotilyrics_client::{overlay, player::Player, prefs::Prefs, ui::Frame};
+use spotilyrics_client::{
+    overlay,
+    player::Player,
+    prefs::Prefs,
+    ui::{Frame, Repaint},
+};
 use spotilyrics_platform::{DesktopOverlayProvider, Error, OverlayOptions, Result};
 use spotilyrics_render::{Graphics, Renderer};
 use std::sync::Arc;
@@ -12,6 +17,8 @@ use winit::{
 };
 
 pub struct Floating {
+    pub next: Repaint,
+    occluded: bool,
     gpu: Option<Renderer>,
     pub window: Arc<Window>,
     size: (u32, u32),
@@ -56,7 +63,7 @@ impl Floating {
             .map_err(|_| Error::Unsupported)
     }
     pub fn drawable(&self) -> bool {
-        self.gpu.is_some() && super::drawable(&self.window)
+        !self.occluded && self.gpu.is_some() && super::drawable(&self.window)
     }
     pub fn draw(&mut self, player: &Player, pos: u64, time: f64) -> Result<()> {
         let Some(renderer) = &mut self.gpu else {
@@ -87,11 +94,13 @@ impl Floating {
         renderer
             .draw(&scene, || self.window.pre_present_notify())
             .map_err(Error::Backend)?;
+        self.next = Repaint::animated(player.session.playing, renderer.needs_frame());
         Ok(())
     }
     pub fn event(&mut self, event: WindowEvent, graphics: &mut Graphics) -> Result<bool> {
         match event {
             WindowEvent::Destroyed | WindowEvent::CloseRequested => return Ok(false),
+            WindowEvent::Occluded(value) => self.occluded = value,
             WindowEvent::Resized(s) => self.resize(graphics, (s.width, s.height))?,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
@@ -196,6 +205,8 @@ impl DesktopOverlayProvider for Host<'_> {
         );
         let id = window.id();
         let mut floating = Floating {
+            next: Repaint::Now,
+            occluded: false,
             gpu: None,
             window,
             size: (0, 0),

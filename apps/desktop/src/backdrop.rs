@@ -9,7 +9,7 @@ pub struct Controller {
     gnome: Option<spotilyrics_platform_linux::GnomeBackdrop>,
 }
 impl Controller {
-    pub fn new() -> Self {
+    pub fn new(_wake: spotilyrics_client::Wake) -> Self {
         #[cfg(target_os = "linux")]
         let desktop = std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
@@ -18,7 +18,9 @@ impl Controller {
         let (kind, gnome) = if desktop.split(':').any(|d| d == "gnome") {
             (
                 Backdrop::GnomeExtension,
-                Some(spotilyrics_platform_linux::GnomeBackdrop::connect()),
+                Some(spotilyrics_platform_linux::GnomeBackdrop::connect(
+                    move || _wake(),
+                )),
             )
         } else if desktop.split(':').any(|d| d == "kde") {
             (Backdrop::System, None)
