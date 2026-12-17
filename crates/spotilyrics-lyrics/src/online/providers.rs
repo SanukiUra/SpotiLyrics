@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use spotilyrics_core::Sheet;
 use std::{
     io::Read,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 mod musix;
@@ -14,6 +14,30 @@ const REFER: &str = "https://c.y.qq.com/";
 const NETEASE: &str = "https://music.163.com/";
 const LRCLIB: &str = "https://lrclib.net/api/search";
 const KG: &str = "https://lyrics.kugou.com/";
+// Search and artist lookup share the same provider quota. A rate-limited
+// JSON reply can have HTTP status 200 and no result array.
+static NETEASE_SEARCH: Cooldown = Cooldown(Mutex::new(None));
+const LIMITED: &str = "网易云音乐请求频繁，请稍后重试";
+struct Cooldown(Mutex<Option<Instant>>);
+impl Cooldown {
+    fn check(&self, now: Instant) -> Response<()> {
+        if self.0.lock().unwrap().is_some_and(|until| now < until) {
+            Err(LIMITED.into())
+        } else {
+            Ok(())
+        }
+    }
+    fn validate(&self, data: &Value, now: Instant) -> Response<()> {
+        match int(&data["code"]) {
+            200 => Ok(()),
+            405 | 429 => {
+                *self.0.lock().unwrap() = Some(now + Duration::from_secs(60));
+                Err(LIMITED.into())
+            }
+            code => Err(format!("网易云音乐服务状态 {code}")),
+        }
+    }
+}
 static CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(8))
@@ -416,6 +440,7 @@ impl Http {
         )
     }
     fn netease_results(&self, keywords: &str, artists: bool) -> Response<Vec<Value>> {
+        NETEASE_SEARCH.check(Instant::now())?;
         let mut data = self.json(
             self.client
                 .get(format!("{NETEASE}api/search/get/web"))
@@ -428,6 +453,7 @@ impl Http {
                     ("limit", "20"),
                 ]),
         )?;
+        NETEASE_SEARCH.validate(&data, Instant::now())?;
         take_list(
             &mut data,
             if artists {
@@ -548,6 +574,27 @@ mod tests {
             artists: vec![artist.into()],
             ..Query::default()
         }
+    }
+
+    #[test]
+    fn service_throttle_cannot_trigger_alias_searches_or_masquerade_as_no_results() {
+        let quota = Cooldown(Mutex::new(None));
+        let now = Instant::now();
+        assert!(
+            quota
+                .validate(&json!({"code":200, "result":{}}), now)
+                .is_ok()
+        );
+        assert!(
+            quota
+                .validate(&json!({"code":405, "msg":"ignored"}), now)
+                .is_err()
+        );
+        assert_eq!(
+            quota.check(now + Duration::from_secs(59)).unwrap_err(),
+            LIMITED
+        );
+        assert!(quota.check(now + Duration::from_secs(60)).is_ok());
     }
 
     #[test]
