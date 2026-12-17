@@ -63,9 +63,7 @@ pub struct Background {
     surface: g::BindGroup,
     filter: Filter,
     pub previous: g::Texture,
-    pub pyramid: super::pyramid::Pyramid,
     pub changed: Option<Instant>,
-    pub initialized: bool,
     pub(super) artwork_rendered: bool,
     revision: u64,
 }
@@ -108,7 +106,6 @@ impl Background {
             true,
         );
         let previous = super::pyramid::atlas(device);
-        let pyramid = super::pyramid::Pyramid::new(device, atlas);
         let uniforms = draw::uniform(device, "Material timing", &[0f32; 8]);
         let sampler = device.create_sampler(&g::SamplerDescriptor {
             mag_filter: g::FilterMode::Linear,
@@ -155,9 +152,7 @@ impl Background {
             surface,
             filter,
             previous,
-            pyramid,
             changed: None,
-            initialized: false,
             artwork_rendered: false,
             revision: 0,
         }

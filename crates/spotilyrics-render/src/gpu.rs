@@ -35,7 +35,8 @@ pub struct Renderer {
     pipeline: g::RenderPipeline,
     group: g::BindGroup,
     texture: g::Texture,
-    background: Background,
+    background: Option<Background>,
+    pyramid: Option<super::pyramid::Pyramid>,
     stream: draw::Stream,
     quads: Vec<[f32; 10]>,
     shapes: Vec<super::Shape>,
@@ -283,7 +284,11 @@ impl Renderer {
         let text = Text::new(&device, draw::HDR);
         let texture = super::pyramid::atlas(&device);
         let (pipeline, group) = controls(&device, draw::HDR, &texture, &ctx.symbols);
-        let background = Background::new(&device, draw::HDR, &texture, [w, h]);
+        // Transparent lyrics never draw the fluid material or crossfade
+        // between covers. Its previous album, mesh and filters belong to
+        // the player window alone.
+        let background =
+            (!transparent).then(|| Background::new(&device, draw::HDR, &texture, [w, h]));
         let stream = draw::Stream::new(&device);
         Ok(Self {
             output,
@@ -296,6 +301,7 @@ impl Renderer {
             texture,
             group,
             background,
+            pyramid: None,
             stream,
             quads: vec![],
             shapes: vec![],
@@ -309,16 +315,18 @@ impl Renderer {
         &mut self.text.typography
     }
     pub fn artwork(&mut self, pixels: &[u8]) {
-        self.background.artwork_rendered = false;
         if let Some(panel) = &mut self.cover_panel {
             panel.invalidate();
         }
         assert_eq!(pixels.len(), 1024 * 1024 * 4);
-        if self.background.initialized {
-            let mut copy = self.device.create_command_encoder(&Default::default());
-            super::pyramid::Pyramid::preserve(&mut copy, &self.texture, &self.background.previous);
-            self.queue.submit([copy.finish()]);
-            self.background.changed = Some(Instant::now())
+        if let Some(bg) = &mut self.background {
+            bg.artwork_rendered = false;
+            if self.pyramid.is_some() {
+                let mut copy = self.device.create_command_encoder(&Default::default());
+                super::pyramid::Pyramid::preserve(&mut copy, &self.texture, &bg.previous);
+                self.queue.submit([copy.finish()]);
+                bg.changed = Some(Instant::now())
+            }
         }
         self.queue.write_texture(
             self.texture.as_image_copy(),
@@ -331,9 +339,10 @@ impl Renderer {
             self.texture.size(),
         );
         let mut upload = self.device.create_command_encoder(&Default::default());
-        self.background.pyramid.build(&mut upload);
+        self.pyramid
+            .get_or_insert_with(|| super::pyramid::Pyramid::new(&self.device, &self.texture))
+            .build(&mut upload);
         self.queue.submit([upload.finish()]);
-        self.background.initialized = true;
     }
     pub fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
         if self.config.width == w && self.config.height == h {
@@ -399,14 +408,22 @@ impl Renderer {
             view: &self.canvas.view,
             size: [width, height],
         };
+        let mut static_revision = None;
         if let Some(style) = scene.cover_panel {
             self.cover_panel
                 .get_or_insert_with(|| {
                     super::cover_panel::CoverPass::new(&self.device, &self.texture)
                 })
                 .paint(&mut ctx, style);
-        } else if !scene.transparent {
-            self.background.paint(&mut ctx, scene.time, scene.material);
+        } else {
+            self.cover_panel = None;
+            if !scene.transparent {
+                let bg = self.background.get_or_insert_with(|| {
+                    Background::new(ctx.device, draw::HDR, &self.texture, ctx.size)
+                });
+                bg.paint(&mut ctx, scene.time, scene.material);
+                static_revision = bg.static_revision();
+            }
         }
         // Positions are in physical pixels. Device resize invalidates
         // every normalized quad. In normal playback only the progress
@@ -445,11 +462,7 @@ impl Renderer {
             &scene.labels,
             (scene.material.plus_lighter && !scene.transparent).then(|| super::text::Backdrop {
                 texture: &self.canvas.texture,
-                artwork: self
-                    .background
-                    .static_revision()
-                    .filter(|_| scene.cover_panel.is_none())
-                    .map(|revision| (revision, scene.material.dpi)),
+                artwork: static_revision.map(|revision| (revision, scene.material.dpi)),
                 controls: &scene.shapes[..scene.foreground.unwrap_or(scene.shapes.len())],
             }),
         )?;
@@ -481,8 +494,7 @@ impl Renderer {
             }
         }
         self.presented = self.presented.wrapping_add(1);
-        self.needs_frame =
-            self.text.scrolling || (!scene.transparent && !self.background.artwork_rendered);
+        self.needs_frame = self.text.scrolling || (!scene.transparent && static_revision.is_none());
         Ok(())
     }
 }
