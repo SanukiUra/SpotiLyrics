@@ -18,7 +18,11 @@ static CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(8))
         .connect_timeout(Duration::from_secs(7))
-        .user_agent("SpotiLyrics/0.1 (local desktop lyrics)")
+        .user_agent(concat!(
+            "SpotiLyrics/",
+            env!("CARGO_PKG_VERSION"),
+            " (local desktop lyrics)"
+        ))
         .redirect(reqwest::redirect::Policy::limited(4))
         .build()
         .map_err(|e| e.to_string())

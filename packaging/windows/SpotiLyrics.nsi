@@ -20,11 +20,11 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 ShowInstDetails show
 ShowUninstDetails show
-VIProductVersion "0.1.0.5"
+VIProductVersion "0.2.0.6"
 VIAddVersionKey "ProductName" "SpotiLyrics"
 VIAddVersionKey "CompanyName" "SpotiLyrics"
-VIAddVersionKey "FileVersion" "0.1.0.5"
-VIAddVersionKey "ProductVersion" "0.1.0"
+VIAddVersionKey "FileVersion" "0.2.0.6"
+VIAddVersionKey "ProductVersion" "0.2.0"
 VIAddVersionKey "FileDescription" "SpotiLyrics Setup (x64)"
 VIAddVersionKey "LegalCopyright" "SpotiLyrics contributors"
 !define MUI_ICON "..\..\assets\spotilyrics.ico"
@@ -70,7 +70,7 @@ Section "SpotiLyrics"
   CreateShortcut "$DESKTOP\SpotiLyrics.lnk" "$INSTDIR\spotilyrics.exe"
   WriteRegStr HKCU "Software\SpotiLyrics" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNREG}" "DisplayName" "SpotiLyrics"
-  WriteRegStr HKCU "${UNREG}" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "${UNREG}" "DisplayVersion" "0.2.0"
   WriteRegStr HKCU "${UNREG}" "Publisher" "SpotiLyrics"
   WriteRegStr HKCU "${UNREG}" "DisplayIcon" "$INSTDIR\spotilyrics.exe"
   WriteRegStr HKCU "${UNREG}" "InstallLocation" "$INSTDIR"

@@ -7,7 +7,7 @@ stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
 mkdir -p dist "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/doc/spotilyrics"
 doc="$stage/usr/share/doc/spotilyrics"
-out=dist/spotilyrics_0.1.0-1_amd64.deb
+out=dist/spotilyrics_0.2.0-1_amd64.deb
 for exe in spotilyrics spotilyrics-engine; do
     LC_ALL=C readelf -h "$bin/$exe" | grep 'Machine:.*X86-64' >/dev/null
     install -m755 "$bin/$exe" "$stage/usr/bin/"
@@ -38,7 +38,7 @@ PY
 (cd "$stage"; find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum >DEBIAN/md5sums)
 cat > "$stage/DEBIAN/control" <<EOF
 Package: spotilyrics
-Version: 0.1.0-1
+Version: 0.2.0-1
 Architecture: amd64
 Section: sound
 Priority: optional

@@ -9,7 +9,7 @@ abis=()
 if [[ ${1:-} == --preview ]]; then
     shift
     variant=Preview
-    name=SpotiLyrics-0.1.0-android-arm64-v8a.apk
+    name=SpotiLyrics-0.2.0-android-arm64-v8a.apk
     abis=(-Pabis=arm64-v8a)
 fi
 bash apps/android/gradlew -p apps/android --no-daemon "assemble$variant" "${abis[@]}" "$@"
