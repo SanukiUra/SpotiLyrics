@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 spotilyrics-core.workspace = true
 regex="1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 roxmltree="0.20"
 serde.workspace=true
 serde_json.workspace=true

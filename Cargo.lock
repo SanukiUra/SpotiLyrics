@@ -3272,6 +3272,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "hex",
+ "icu_normalizer",
  "regex",
  "reqwest",
  "roxmltree 0.20.0",

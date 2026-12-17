@@ -1,4 +1,4 @@
-use super::{Cancel, Candidate, Grade, Query, Response, Source, standard};
+use super::{Cancel, Candidate, Credit, Grade, Query, Response, Source, standard};
 use crate::{MAX_BYTES, files};
 use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{Value, json};
@@ -40,6 +40,13 @@ pub(super) struct Http {
 fn array(x: &Value) -> &[Value] {
     x.as_array().map_or(&[], Vec::as_slice)
 }
+fn take_list(data: &mut Value, path: &str) -> Response<Vec<Value>> {
+    match data.pointer_mut(path) {
+        Some(Value::Array(values)) => Ok(std::mem::take(values)),
+        Some(Value::Null) | None => Ok(vec![]),
+        _ => Err("音乐搜索响应格式错误".into()),
+    }
+}
 fn string(x: &Value) -> String {
     match x {
         Value::Number(n) => n.to_string(),
@@ -56,6 +63,103 @@ fn names(x: &Value) -> Vec<String> {
     array(x)
         .iter()
         .filter_map(|item| item["name"].as_str().map(str::to_string))
+        .collect()
+}
+fn plain(s: &str) -> String {
+    s.replace("<em>", "")
+        .replace("</em>", "")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string()
+}
+fn alternatives(item: &Value, keys: &[&str]) -> Vec<String> {
+    let mut result = vec![];
+    for &k in keys {
+        let values = &item[k];
+        for s in std::iter::once(values)
+            .chain(array(values))
+            .filter_map(Value::as_str)
+            .take(12)
+        {
+            if s.len() > 1024 {
+                continue;
+            }
+            let value = plain(s);
+            if !value.is_empty() && !result.contains(&value) {
+                result.push(value);
+            }
+        }
+    }
+    result
+}
+fn credit(item: &Value) -> Credit {
+    let name = plain(item["name"].as_str().unwrap_or_default());
+    let mut aliases = alternatives(item, &["alias", "alia", "transNames", "trans", "title"]);
+    aliases.retain(|s| s != &name);
+    Credit {
+        id: string(&item["id"]),
+        name,
+        aliases,
+    }
+}
+fn song(t: &Value, qq: bool) -> Candidate {
+    let mut c = if qq {
+        let title = t["title"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| t["name"].as_str())
+            .unwrap_or_default();
+        hit(
+            string(&t["id"]),
+            plain(title),
+            vec![],
+            plain(t["album"]["title"].as_str().unwrap_or_default()),
+            int(&t["interval"]).saturating_mul(1000),
+            Location::QQ(string(&t["mid"])),
+        )
+    } else {
+        hit(
+            string(&t["id"]),
+            string(&t["name"]),
+            vec![],
+            string(&t["album"]["name"]),
+            int(&t["duration"]),
+            Location::Netease,
+        )
+    };
+    c.album_artists = names(&t["album"]["artists"]);
+    c.titles = alternatives(
+        t,
+        &[
+            "name",
+            "alias",
+            "alia",
+            "transNames",
+            "tns",
+            "subtitle",
+            "title_main",
+        ],
+    );
+    c.titles.retain(|s| s != &c.title);
+    c.credits = array(&t[if qq { "singer" } else { "artists" }])
+        .iter()
+        .take(64)
+        .map(credit)
+        .filter(|a| !a.name.is_empty())
+        .collect();
+    c.artists = c.credits.iter().map(|a| a.name.clone()).collect();
+    c
+}
+fn qq_songs(items: &[Value]) -> Vec<Candidate> {
+    // Preserve top-level results even when the first song has many editions.
+    let grouped = items
+        .iter()
+        .flat_map(|t| array(&t["grp"]).iter().chain(array(&t["group"])));
+    items
+        .iter()
+        .chain(grouped)
+        .take(120)
+        .map(|v| song(v, true))
         .collect()
 }
 fn artists(s: &str) -> Vec<String> {
@@ -89,6 +193,8 @@ fn hit(
         album_artists: vec![],
         duration,
         grade: Grade::NoMatch,
+        titles: vec![],
+        credits: vec![],
         location,
     }
 }
@@ -150,17 +256,44 @@ impl Http {
     }
     pub fn search(&self, q: &Query, p: Source) -> Response<Vec<Candidate>> {
         let mut items = match p {
-            Source::QQMusic => self
-                .qq_search(q, true)
-                .or_else(|_| self.qq_search(q, false))?,
-            Source::Netease => self.netease_search(q)?,
+            Source::QQMusic => qq_songs(&self.qq_results(&q.keywords(), false)?),
+            Source::Netease => self
+                .netease_results(&q.keywords(), false)?
+                .iter()
+                .map(|v| song(v, false))
+                .collect(),
             Source::Kugou => self.kugou_search(q)?,
             Source::Lrclib => self.lrc_search(q)?,
             Source::Musixmatch => self.musix_search(q)?,
         };
         items.retain(|v| !v.id.is_empty() && !v.title.trim().is_empty());
-        items.truncate(40);
+        // QQ groups can include the exact recording after many other editions.
+        // Trim the manual list only after grading.
+        items.truncate(120);
         Ok(items)
+    }
+    pub(super) fn performers(&self, name: &str, source: Source) -> Response<Vec<Credit>> {
+        let artists = match source {
+            Source::Netease => self
+                .netease_results(name, true)?
+                .iter()
+                .map(credit)
+                .collect(),
+            Source::QQMusic => self
+                .qq_results(name, true)?
+                .iter()
+                .map(|t| {
+                    let full = plain(t["singerName"].as_str().unwrap_or_default());
+                    Credit {
+                        id: string(&t["singerID"]),
+                        name: full.split(" (").next().unwrap_or_default().to_owned(),
+                        aliases: vec![full],
+                    }
+                })
+                .collect(),
+            _ => vec![],
+        };
+        Ok(artists)
     }
     pub fn fetch(&self, hit: &Candidate) -> Response<Sheet> {
         match &hit.location {
@@ -174,7 +307,14 @@ impl Http {
             Location::Musix(session) => self.musix_lyrics(&hit.id, session),
         }
     }
-    fn qq_search(&self, q: &Query, mobile: bool) -> Response<Vec<Candidate>> {
+    fn qq_results(&self, keywords: &str, artists: bool) -> Response<Vec<Value>> {
+        match self.qq_page(keywords, artists, true) {
+            Ok(items) if !items.is_empty() => Ok(items),
+            _ => self.qq_page(keywords, artists, false),
+        }
+    }
+    fn qq_page(&self, keywords: &str, artists: bool, mobile: bool) -> Response<Vec<Value>> {
+        let search_type = u8::from(artists);
         let module = "music.search.SearchCgiService";
         let mut req = self
             .client
@@ -187,7 +327,7 @@ impl Http {
                 key,
                 json!({"comm":{"ct":"11","v":"20080508","tmeLoginType":"0","tmeLoginMethod":"0"},
                 (key):{"module":module,"method":"DoSearchForQQMusicMobile","param":{
-                  "query":q.keywords(),"highlight":1,"searchid":"","sub_searchid":0,"search_type":0,
+                  "query":keywords,"highlight":1,"searchid":"","sub_searchid":0,"search_type":search_type,
                   "nqc_flag":0,"sin":0,"ein":30,"page_num":1,"num_per_page":20,"cat":2,"grp":1,
                   "remoteplace":"","from":"","multi_zhida":1,"sem":0,"related_data":"","ambi_data":""
                 }}}),
@@ -197,37 +337,18 @@ impl Http {
             (
                 "req_1",
                 json!({"req_1":{"module":module,"method":"DoSearchForQQMusicDesktop","param":{
-                   "num_per_page":"20","page_num":"1","query":q.keywords(),"search_type":0
+                   "num_per_page":"20","page_num":"1","query":keywords,"search_type":search_type
                 }}}),
             )
         };
-        let data = self.json(req.body(data.to_string()))?;
-        let body = &data[key]["data"]["body"];
-        let items = if mobile {
-            &body["item_song"]
-        } else {
-            &body["song"]["list"]
+        let mut data = self.json(req.body(data.to_string()))?;
+        let list = match (mobile, artists) {
+            (true, true) => "singer",
+            (true, false) => "item_song",
+            (false, true) => "singer/list",
+            (false, false) => "song/list",
         };
-        if array(items).is_empty() {
-            return Err("QQ 音乐无匹配".into());
-        }
-        Ok(array(items)
-            .iter()
-            .map(|t| {
-                let title = t["title"]
-                    .as_str()
-                    .or_else(|| t["name"].as_str())
-                    .unwrap_or_default();
-                hit(
-                    string(&t["id"]),
-                    title.to_owned(),
-                    names(&t["singer"]),
-                    string(&t["album"]["title"]),
-                    int(&t["interval"]).saturating_mul(1000),
-                    Location::QQ(string(&t["mid"])),
-                )
-            })
-            .collect())
+        take_list(&mut data, &format!("/{key}/data/body/{list}"))
     }
     fn qq_timed(&self, id: &str) -> Response<Sheet> {
         let bytes = self.bytes(
@@ -290,34 +411,27 @@ impl Http {
             200,
         )
     }
-    fn netease_search(&self, q: &Query) -> Response<Vec<Candidate>> {
-        let data = self.json(
+    fn netease_results(&self, keywords: &str, artists: bool) -> Response<Vec<Value>> {
+        let mut data = self.json(
             self.client
                 .get(format!("{NETEASE}api/search/get/web"))
                 .header("Referer", NETEASE)
                 .query(&[
-                    ("s", q.keywords().as_str()),
-                    ("type", "1"),
+                    ("s", keywords),
+                    ("type", if artists { "100" } else { "1" }),
                     ("offset", "0"),
                     ("total", "true"),
                     ("limit", "20"),
                 ]),
         )?;
-        Ok(array(&data["result"]["songs"])
-            .iter()
-            .map(|t| {
-                let mut c = hit(
-                    string(&t["id"]),
-                    string(&t["name"]),
-                    names(&t["artists"]),
-                    string(&t["album"]["name"]),
-                    int(&t["duration"]),
-                    Location::Netease,
-                );
-                c.album_artists = names(&t["album"]["artists"]);
-                c
-            })
-            .collect())
+        take_list(
+            &mut data,
+            if artists {
+                "/result/artists"
+            } else {
+                "/result/songs"
+            },
+        )
     }
     fn netease(&self, id: &str) -> Response<Sheet> {
         let data = self.json(
@@ -416,5 +530,203 @@ impl Http {
                 ))
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::score::rank;
+
+    fn query(artist: &str, title: &str) -> Query {
+        Query {
+            title: title.into(),
+            artists: vec![artist.into()],
+            ..Query::default()
+        }
+    }
+
+    #[test]
+    fn provider_aliases_do_not_overwrite_display_names() {
+        let item = song(
+            &json!({
+                "id": 17, "name": "Into The New World", "transNames": ["再次重逢的世界"],
+                "artists": [{"name": "少女时代", "alias": ["Girls' Generation"], "trans": "소녀시대"}]
+            }),
+            false,
+        );
+        for artist in ["少女時代", "Girls’ Generation", "소녀시대"] {
+            assert_eq!(
+                rank(&query(artist, "再次重逢的世界"), &item),
+                Grade::Perfect
+            );
+        }
+        assert_eq!(item.title, "Into The New World");
+        assert_eq!(item.artists, ["少女时代"]);
+        assert!(rank(&query("Someone Else", "再次重逢的世界"), &item) < Grade::Low);
+        let visible = serde_json::to_value(item).unwrap();
+        assert!(visible.get("titles").is_none() && visible.get("credits").is_none());
+    }
+
+    #[test]
+    fn qq_groups_retain_alternate_recordings_and_strip_highlight_markup() {
+        let artist = json!([{"name": "少女时代", "title":"<em>少女时代</em>"}]);
+        let items = qq_songs(&[json!({
+            "id":1, "title":"<em>Into the New World</em> (Live)", "singer":artist,
+            "grp":[{"id":2, "title":"重逢的世界 (Into The New World)", "singer":artist,
+                    "album":{"title":"<em>Debut</em> &amp; More"}}]
+        })]);
+        let q = query("少女時代", "Into the new world");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Into the New World (Live)");
+        assert_eq!(items[1].album, "Debut & More");
+        assert_eq!(rank(&q, &items[0]), Grade::NoMatch);
+        assert_eq!(rank(&q, &items[1]), Grade::Perfect);
+    }
+
+    #[test]
+    fn corroborate_local_artist_ids_and_reject_unrelated_results() {
+        use super::super::search::confirm;
+        let q = query("Turtles", "Come On");
+        let directory = [
+            credit(&json!({"name":"The Turtles", "id":11})),
+            credit(&json!({"name":"乌龟组合", "id":12, "alias":["Turtles"]})),
+        ];
+        let make = |name: &str, id| {
+            song(
+                &json!({
+                    "name":"Come On", "artists":[{"name":name, "id":id}]
+                }),
+                false,
+            )
+        };
+        let mut hits = [
+            make("The Turtles", 11),
+            make("乌龟组合", 12),
+            make("乌龟组合", 13),
+        ];
+        confirm(&q, &mut hits, &directory);
+        assert!(hits[0].grade < Grade::Low);
+        assert_eq!(hits[1].grade, Grade::Perfect);
+        assert!(hits[2].grade < Grade::Low);
+        let q = query("ZUTOMAYO", "あいつら全員同窓会");
+        let artist = json!({"name":"ずっと真夜中でいいのに。","id":101});
+        let make = |title: &str, id| {
+            song(
+                &json!({
+                    "title":title, "singer":[{"name":artist["name"], "id":id}]
+                }),
+                true,
+            )
+        };
+        let mut hits = [
+            make(&q.title, 101),
+            make(&q.title, 102),
+            make("あいつら全員同窓会 (Live)", 101),
+        ];
+        confirm(&q, &mut hits, &[credit(&artist)]);
+        assert_eq!(hits[0].grade, Grade::Perfect);
+        assert!(hits[1].grade < Grade::Low);
+        assert_eq!(hits[2].grade, Grade::NoMatch);
+        let mut accented = [song(
+            &json!({"name":"Song","artists":[{"name":"Beyoncé","id":1}]}),
+            false,
+        )];
+        let directory = [credit(&json!({"name":"Beyoncé", "id":1}))];
+        confirm(&query("Another Artist", "Song"), &mut accented, &directory);
+        assert!(accented[0].grade < Grade::Low);
+    }
+
+    #[test]
+    fn bilingual_album_requires_both_artist_names_and_the_same_recording() {
+        let mut q = query("DaijimanBrotherBand", "それが大事");
+        q.duration = 322850;
+        let native = "大事MANブラザーズバンド";
+        let album = format!("ゴールデン★ベスト {native} (GOLDEN BEST Daijiman Brothers Band)");
+        let make = |album: &str, duration| {
+            song(
+                &json!({
+                    "title":"それが大事 (Sorega Daiji)", "singer":[{"name":native}],
+                    "album":{"title":album}, "interval":duration
+                }),
+                true,
+            )
+        };
+        let mut hits = [
+            make(&album, 324),
+            make("GOLDEN BEST Daijiman Brothers Band", 324),
+            make(&album.replace("Daijiman", "Other"), 324),
+            make(&album, 251),
+        ];
+        super::super::search::confirm(&q, &mut hits, &[]);
+        assert_eq!(hits[0].grade, Grade::Perfect);
+        assert!(hits[1..].iter().all(|h| h.grade < Grade::Low));
+    }
+
+    #[test]
+    fn catalog_order_survives_rounding_and_respects_album_matches() {
+        let mut q = query("Artist", "Song");
+        q.duration = 254_533;
+        let make = |album: &str, duration| {
+            song(
+                &json!({
+                    "title":"Song", "singer":[{"name":"Artist"}],
+                    "album":{"title":album}, "interval":duration
+                }),
+                true,
+            )
+        };
+        let single = make("Single", 254);
+        let collection = make("Collection", 255);
+        let key = super::super::score::order;
+        assert_eq!(key(&q, &single), key(&q, &collection));
+        assert!(key(&q, &single) < key(&q, &make("Longer", 257)));
+        q.album = "Collection".into();
+        assert!(key(&q, &collection) < key(&q, &single));
+    }
+
+    #[test]
+    fn title_normalization_preserves_recording_identity() {
+        let mut q = query("少女時代", "ＧＥＥ");
+        q.duration = 202_300;
+        let make = |title: &str, duration| {
+            song(
+                &json!({
+                    "id":1, "name":"Gee", "title":title, "interval":duration, "singer":[{"name":"少女时代"}]
+                }),
+                true,
+            )
+        };
+        assert_eq!(rank(&q, &make("Gee", 202)), Grade::Perfect);
+        assert_eq!(rank(&q, &make("Gee", 167)), Grade::NoMatch);
+        for tag in [
+            "Without Main Vocal",
+            "Live",
+            "Acoustic",
+            "カラオケ",
+            "Remix",
+            "翻唱",
+            "伴奏",
+            "Japanese Ver.",
+            "2022 ver.",
+            "Re-recorded",
+        ] {
+            assert_eq!(
+                rank(&q, &make(&format!("Gee ({tag})"), 202)),
+                Grade::NoMatch
+            );
+        }
+        q.title = "Gee - Live".into();
+        assert!(rank(&q, &make("Gee (Live)", 202)) >= Grade::PrettyHigh);
+        assert_eq!(rank(&q, &make("Gee", 202)), Grade::NoMatch);
+        let jp = song(
+            &json!({"title":"あいつら全員同窓会 (那些家伙们的校友会)",
+            "singer":[{"name":"ずっと真夜中でいいのに。"}]}),
+            true,
+        );
+        assert_eq!(
+            rank(&query("ずっと真夜中でいいのに", "あいつら全員同窓会"), &jp),
+            Grade::Perfect
+        );
     }
 }

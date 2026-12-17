@@ -1,7 +1,10 @@
 //! CompareHelper: title, artists, album, album artists and duration.
 // Use UTF-16 for lengths and the same 25.2 point normalization as Mobile.
-use super::{Candidate, Query};
+use super::{Candidate, Credit, Query};
 use crate::locale::chinese;
+use icu_normalizer::ComposingNormalizer;
+use regex::RegexSet;
+use std::{cmp::Reverse, sync::LazyLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(i16)]
@@ -16,13 +19,43 @@ pub enum Grade {
     VeryHigh = 99,
     Perfect = 100,
 }
+pub(super) fn order(q: &Query, hit: &Candidate) -> (Reverse<Grade>, bool, u64) {
+    // QQ and some media sessions only report whole seconds. Keep catalog
+    // relevance within that precision instead of favoring a compilation
+    // whose rounded time happens to be a few milliseconds closer.
+    let delta = if hit.duration == 0 || q.duration == 0 {
+        u64::MAX
+    } else {
+        q.duration.abs_diff(hit.duration) / 1000
+    };
+    let other_album = !q.album.is_empty() && norm(&q.album) != norm(&hit.album);
+    (Reverse(hit.grade), other_album, delta)
+}
 pub fn rank(q: &Query, hit: &Candidate) -> Grade {
+    let Some(title) = title_score(&q.title, hit) else {
+        return Grade::NoMatch;
+    };
+    if q.duration != 0
+        && hit.duration != 0
+        && q.duration.abs_diff(hit.duration) > (q.duration / 25).clamp(4500, 10_000)
+    {
+        return Grade::NoMatch;
+    }
+    let performers = credited_artists(q, hit);
+    let vocals = artist(&q.artists, &performers);
+    // A shared title and duration alone cannot identify a performer. Keep
+    // conflicting hits in the picker, but do not auto-select a cover.
+    if vocals == Some(0) || title == 0 {
+        return Grade::VeryLow;
+    }
     let album = name(&q.album, &hit.album);
-    let album_artist = artist(&q.artists, &hit.album_artists);
+    let album_artist = if hit.artists == hit.album_artists {
+        vocals
+    } else {
+        artist(&q.artists, &hit.album_artists)
+    };
     let elapsed = duration(q.duration, hit.duration);
-    let mut score = f64::from(
-        name(&q.title, &hit.title).unwrap_or(0) + artist(&q.artists, &hit.artists).unwrap_or(0),
-    );
+    let mut score = f64::from(title + vocals.unwrap_or(0));
     let mut available = 14.;
     for (v, weight) in [(album, 0.4), (album_artist, 0.2), (elapsed, 1.)] {
         if let Some(n) = v {
@@ -31,7 +64,7 @@ pub fn rank(q: &Query, hit: &Candidate) -> Grade {
         }
     }
     let score = score * 25.2 / available;
-    if score > 21. {
+    let grade = if score > 21. {
         Grade::Perfect
     } else if score > 19. {
         Grade::VeryHigh
@@ -47,6 +80,13 @@ pub fn rank(q: &Query, hit: &Candidate) -> Grade {
         Grade::VeryLow
     } else {
         Grade::NoMatch
+    };
+    if title < 4 || vocals.is_some_and(|v| v < 4) {
+        grade.min(Grade::Low)
+    } else if elapsed == Some(0) {
+        grade.min(Grade::Medium)
+    } else {
+        grade
     }
 }
 fn duration(a: u64, b: u64) -> Option<u8> {
@@ -62,19 +102,100 @@ fn duration(a: u64, b: u64) -> Option<u8> {
         _ => 0,
     })
 }
-fn norm(s: &str) -> String {
-    chinese(s, false)
+pub(super) fn norm(s: &str) -> String {
+    let normalized = ComposingNormalizer::new_nfkc().normalize(s);
+    chinese(&normalized, false)
         .to_lowercase()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .replace('’', "'")
-        .replace('，', ",")
-        .replace(['（', '['], "(")
-        .replace(['）', ']'], ")")
+        .replace(['【', '['], "(")
+        .replace(['】', ']'], ")")
         .replace(" (", "(")
         .replace("( ", "(")
         .replace(" )", ")")
+}
+
+// Look for edition markers only in qualified parts of the title. "Live
+// Forever" and "The Sound of Silence" are ordinary song names.
+const EDITION_PATTERNS: &[&str] = &[
+    r"\blive\b|现场|演唱会|ライブ|라이브",
+    r"\b(inst|instrumental|karaoke|off vocal|without (main )?vocals?|backing track)\b|伴奏|纯音乐|カラオケ|オフボーカル",
+    r"\b(re[- ]?mix|mix|bootleg|mashup)\b|混音|リミックス",
+    r"\b(acoustic|unplugged)\b|不插电|アコースティック",
+    r"\bcover(ed)?\b|翻唱|翻自|カバー",
+    r"\b(sped up|slowed|nightcore)\b|加速版|降速版",
+    r"\b(radio edit|short ver|short version|tv size|demo)\b|片段|试听版",
+    r"\b(japanese|jpn)\b|日语版|日文版|日本語",
+    r"\b(korean|kor)\b|韩语版|韩文版|韓国語",
+    r"\b(english|eng)\b|英语版|英文版",
+    r"\b(mandarin|chinese)\b|国语版|中文版|普通话版",
+    r"cantonese|粤语",
+    r"\b(re[- ]?recorded|(?:19|20)\d{2}\s*(?:ver|version))\b|重录|再录",
+];
+static EDITIONS: LazyLock<RegexSet> = LazyLock::new(|| RegexSet::new(EDITION_PATTERNS).unwrap());
+fn edition(s: &str) -> u32 {
+    let tail = s.find('(').into_iter().chain(s.find(" - ")).min();
+    tail.map_or(0, |i| {
+        EDITIONS
+            .matches(&s[i..])
+            .into_iter()
+            .fold(0, |flags, j| flags | (1 << j))
+    })
+}
+fn pieces(s: &str) -> impl Iterator<Item = &str> {
+    s.split(['(', ')', '、', '|'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+}
+pub(super) fn title_score(requested: &str, hit: &Candidate) -> Option<u8> {
+    let q = norm(requested);
+    let title = norm(&hit.title);
+    if q == title {
+        return Some(7);
+    }
+    if edition(&q) != edition(&title) {
+        return None;
+    }
+    // A localized parenthesis is useful only as an exact alternative. Never
+    // fuzzily match a generic subtitle, film credit or edition marker.
+    let exact = |alias: &str| alias == q || pieces(alias).any(|p| p == q && !EDITIONS.is_match(p));
+    if exact(&title) || hit.titles.iter().any(|s| exact(&norm(s))) {
+        return Some(7);
+    }
+    name(&q, &title)
+}
+fn artist_key(s: &str) -> String {
+    let key = norm(s);
+    let stripped = key.trim_end_matches(['.', '。']);
+    if stripped.is_empty() {
+        key
+    } else {
+        stripped.to_owned()
+    }
+}
+pub(super) fn credited(artist: &Credit, query: &str) -> bool {
+    let key = artist_key(query);
+    !key.is_empty()
+        && (key == artist_key(&artist.name)
+            || artist.aliases.iter().any(|s| {
+                let alias = artist_key(s);
+                alias == key || pieces(&alias).any(|p| p == key)
+            }))
+}
+fn credited_artists(q: &Query, hit: &Candidate) -> Vec<String> {
+    hit.artists
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let matched = hit
+                .credits
+                .get(i)
+                .and_then(|credit| q.artists.iter().find(|a| credited(credit, a)));
+            matched.unwrap_or(name).clone()
+        })
+        .collect()
 }
 fn name(a: &str, b: &str) -> Option<u8> {
     if a.trim().is_empty() || b.trim().is_empty() {
@@ -126,9 +247,7 @@ fn name(a: &str, b: &str) -> Option<u8> {
     let r: Vec<_> = b.encode_utf16().take(512).collect();
     if l.len() == r.len() {
         let count = l.iter().zip(&r).filter(|(x, y)| x == y).count();
-        if l.len() >= 4 && count * 5 >= l.len() * 4
-            || (2..=3).contains(&l.len()) && count * 2 >= l.len()
-        {
+        if l.len() >= 4 && count * 5 >= l.len() * 4 {
             return Some(5);
         }
     }
@@ -158,7 +277,7 @@ fn name(a: &str, b: &str) -> Option<u8> {
 fn artist(a: &[String], b: &[String]) -> Option<u8> {
     let norm_all = |v: &[String]| {
         v.iter()
-            .map(|s| norm(s))
+            .map(|s| artist_key(s))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
     };
@@ -168,7 +287,11 @@ fn artist(a: &[String], b: &[String]) -> Option<u8> {
         return None;
     }
     let common = r.iter().filter(|s| l.contains(s)).count();
-    let first = m == 1 && n > 1 && l[0].contains(&r[0]);
+    let first = m == 1
+        && n > 1
+        && l[0]
+            .split([',', '/', '&', '、', ';'])
+            .any(|part| part.trim() == r[0]);
     let len = r[0].encode_utf16().count();
     Some(if common == m && m == n {
         7
@@ -179,7 +302,7 @@ fn artist(a: &[String], b: &[String]) -> Option<u8> {
         6
     } else if m == 1 && common == 1 && n == 2
         || m > 7 && n > 7 && common * 100 > m * 66
-        || first && (l[0].starts_with(&r[0]) || len > 3)
+        || first && len > 3
     {
         5
     } else if first && len > 1 || common == 1 && m == 1 && n >= 3 {

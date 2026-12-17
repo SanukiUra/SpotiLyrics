@@ -3,6 +3,7 @@
 mod cache;
 mod providers;
 mod score;
+mod search;
 pub(crate) mod standard;
 use crate::locale;
 pub use score::Grade;
@@ -124,8 +125,20 @@ pub struct Candidate {
     pub duration: u64,
     #[serde(serialize_with = "grade_name")]
     pub grade: Grade,
+    /// Provider spellings belong to this result only. Never rewrite what
+    /// the picker displays or persist aliases as a global artist mapping.
+    #[serde(skip)]
+    titles: Vec<String>,
+    #[serde(skip)]
+    credits: Vec<Credit>,
     #[serde(skip)]
     location: providers::Location,
+}
+#[derive(Clone)]
+struct Credit {
+    id: String,
+    name: String,
+    aliases: Vec<String>,
 }
 fn grade_name<S: serde::Serializer>(g: &Grade, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&format!("{g:?}"))
@@ -196,12 +209,12 @@ impl Library {
             return Err("无有效歌名".into());
         }
         let http = providers::Http::new(self.cancel.clone())?;
-        let mut list = http.search(query, source)?;
-        for c in &mut list {
-            c.grade = score::rank(query, c);
-        }
-        list.sort_by_key(|c| std::cmp::Reverse(c.grade));
-        list.dedup_by(|a, b| a.id == b.id);
+        let mut list = search::songs(&http, query, source)?;
+        self.cancel.check()?;
+        list.sort_by_cached_key(|c| score::order(query, c));
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|c| seen.insert(c.id.clone()));
+        list.truncate(40);
         if list.is_empty() {
             return Err(format!("{}未找到结果", source.name()));
         }
