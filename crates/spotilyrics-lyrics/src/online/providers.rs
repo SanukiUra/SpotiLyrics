@@ -17,6 +17,9 @@ const KG: &str = "https://lyrics.kugou.com/";
 // Search and artist lookup share the same provider quota. A rate-limited
 // JSON reply can have HTTP status 200 and no result array.
 static NETEASE_SEARCH: Cooldown = Cooldown(Mutex::new(None));
+pub(super) fn search_throttled() -> bool {
+    NETEASE_SEARCH.check(Instant::now()).is_err()
+}
 const LIMITED: &str = "网易云音乐请求频繁，请稍后重试";
 struct Cooldown(Mutex<Option<Instant>>);
 impl Cooldown {

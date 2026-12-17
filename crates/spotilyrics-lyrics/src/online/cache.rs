@@ -17,13 +17,17 @@ struct Record {
     // Missing in records created before bilingual coverage ranking.
     #[serde(default)]
     matcher: u8,
+    // A temporarily unavailable catalog may have better word timing.
+    #[serde(default)]
+    partial_search: bool,
     // Older preview records hold localized text, which could include
     // simplified Japanese kanji. New entries retain the source verbatim.
     #[serde(default)]
     original: bool,
 }
-const MATCHER: u8 = 1;
+const MATCHER: u8 = 2;
 const TTL: Duration = Duration::from_secs(30 * 86400);
+const PARTIAL_TTL: Duration = Duration::from_secs(15 * 60);
 const SIZE: u64 = 16 * 1024 * 1024;
 impl Library {
     // The source is independent of simplified/traditional display preferences.
@@ -74,12 +78,14 @@ impl Library {
             backing,
             manual,
             matcher,
+            partial_search,
             original,
         } = serde_json::from_slice(&bytes).ok()?;
+        let ttl = if partial_search { PARTIAL_TTL } else { TTL };
         if !stale
             && !manual
             && self.mode != Mode::Offline
-            && (info.modified().ok()?.elapsed().unwrap_or_default() > TTL
+            && (info.modified().ok()?.elapsed().unwrap_or_default() > ttl
                 || (!original && crate::locale::translation_only(&sheet))
                 || (matcher < MATCHER && !quality::keep_previous(&sheet)))
         {
@@ -136,6 +142,10 @@ impl Library {
                     manual,
                     original: true,
                     matcher: MATCHER,
+                    partial_search: !manual
+                        && q.prefer_words
+                        && super::providers::search_throttled()
+                        && !quality::keep_previous(sheet),
                     backing,
                 },
             )?;
@@ -163,6 +173,43 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_partial_automatic_results_without_expiring_offline_playback() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = Query {
+            title: "Song".into(),
+            ..Default::default()
+        };
+        let mut library = Library::new(Some(dir.path().into()), Mode::Normal);
+        let sheet = crate::parse("[00:01]Clouds", None).unwrap();
+        let path = library.cache_path(&q).unwrap();
+        let write = |version, partial| {
+            fs::write(
+                &path,
+                serde_json::to_vec(&serde_json::json!({
+                    "sheet":sheet, "manual":false, "original":true, "matcher":version,
+                    "partial_search":partial
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        write(1, false);
+        assert!(library.read(&q).is_none());
+        write(MATCHER, true);
+        assert_eq!(library.read(&q), Some(sheet.clone()));
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - PARTIAL_TTL - Duration::from_secs(1))
+            .unwrap();
+        assert!(library.read(&q).is_none());
+        assert_eq!(library.read_stale(&q), Some(sheet.clone()));
+        library.mode = Mode::Offline;
+        assert_eq!(library.read(&q), Some(sheet));
+    }
+
     #[test]
     fn upgrade_old_automatic_matches_without_losing_pins_or_offline_fallbacks() {
         let dir = tempfile::tempdir().unwrap();
