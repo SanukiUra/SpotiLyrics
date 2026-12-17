@@ -3,8 +3,8 @@ mod chrome;
 use crate::prefs::Prefs;
 use chrome::Slider;
 pub use chrome::{Backdrop, Chrome, Panel, Tool};
-use spotilyrics_anim::{Layout, Spring};
-use spotilyrics_core::{Intent, Repeat, Session, Sheet};
+use spotilyrics_anim::{Layout, Spring, words::PreparedSheet};
+use spotilyrics_core::{Intent, Repeat, Session};
 use spotilyrics_render::metrics::Geometry;
 use spotilyrics_render::{
     Label, Paint, Rect, Role, Scene, Typography,
@@ -238,7 +238,7 @@ impl Ui {
     pub fn frame<'a>(
         &mut self,
         s: &'a Session,
-        sheet: &'a Sheet,
+        sheet: &'a PreparedSheet,
         frame: Frame,
         fonts: &mut Typography,
     ) -> Scene<'a> {

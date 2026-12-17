@@ -1,7 +1,9 @@
 //! Shared mobile lyrics layout. Playback time drives the mask, the monotonic
 //! presentation time drives interruption-safe layout and line transitions.
 use super::{Label, Paint, Rect, Role, Scene, Sweep, Typography};
-use spotilyrics_anim::{Dots, Spring, blur_progress, blur_radius, breathing_ms, follow, words};
+use spotilyrics_anim::{
+    Dots, Spring, blur_progress, blur_radius, breathing_ms, follow, words::PreparedSheet,
+};
 use spotilyrics_core::{Row, Sheet};
 // Android RenderEffect takes a Skia radius in physical pixels. Core Image
 // receives a radius in points after the page applies its 0.23 scale.
@@ -416,7 +418,7 @@ impl LyricsView {
         &mut self,
         scene: &mut Scene<'a>,
         fonts: &mut Typography,
-        sheet: &'a Sheet,
+        sheet: &'a PreparedSheet,
         v: Viewport,
     ) -> Vec<LineHit> {
         if sheet.rows.is_empty() {
@@ -651,7 +653,7 @@ impl LyricsView {
                     } else {
                         lerp(1., idle, (elapsed / 300.) as f32)
                     };
-                    main.poses = words::poses(line, ms, (!on && !keep).then_some(elapsed));
+                    main.poses = sheet.poses(i, ms, (!on && !keep).then_some(elapsed));
                 }
             }
             scene.labels.push(main);
@@ -680,7 +682,7 @@ impl LyricsView {
                     && s.syllables
                 {
                     bg.sweep = Sweep::at(b, ms);
-                    bg.poses = words::poses(b, ms, None);
+                    bg.poses = sheet.backing_poses(i, ms);
                 } else if on {
                     bg.alpha = bg.highlight
                 }
@@ -782,7 +784,7 @@ mod tests {
     }
     #[test]
     fn interlude_has_its_own_space_through_entry_exit_browsing_and_seek() {
-        let sheet = bridge();
+        let sheet = PreparedSheet::from(bridge());
         let mut fonts = Typography::default();
         for tablet in [false, true] {
             for advanced in [false, true] {
@@ -875,7 +877,7 @@ mod tests {
     }
     #[test]
     fn browsing_keeps_playback_colors_and_word_progress_even_across_lines() {
-        let sheet = Sheet {
+        let sheet = PreparedSheet::from(Sheet {
             rows: (0..3)
                 .map(|i| {
                     let start = i * 2000;
@@ -891,7 +893,7 @@ mod tests {
                 .collect(),
             writer: "Writer".into(),
             ..Default::default()
-        };
+        });
         let mut fonts = Typography::default();
         for plus in [false, true] {
             let mut view = LyricsView::default();
@@ -946,7 +948,7 @@ mod tests {
     #[test]
     fn browse_releases_from_exact_position_even_if_song_advances() {
         let mut fonts = Typography::default();
-        let sheet = Sheet {
+        let sheet = PreparedSheet::from(Sheet {
             rows: (0..16)
                 .map(|i| Row {
                     text: format!("Line {i}"),
@@ -957,7 +959,7 @@ mod tests {
                 .collect(),
             writer: "Test".into(),
             ..Default::default()
-        };
+        });
         let mut view = LyricsView::default();
         let mut frame = |view: &mut LyricsView, time, ms| {
             let mut scene = Scene {

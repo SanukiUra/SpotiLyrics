@@ -1,7 +1,7 @@
 //! Synchronized compact lyrics for an always-on-top host surface.
 use crate::{prefs::Prefs, ui::Frame};
-use spotilyrics_anim::words;
-use spotilyrics_core::{Session, Sheet};
+use spotilyrics_anim::words::PreparedSheet;
+use spotilyrics_core::Session;
 use spotilyrics_render::{
     Label, Paint, Rect, Role, Scene, Sweep,
     lyrics::{Interlude, paint_dots},
@@ -11,7 +11,12 @@ pub fn logical_height(p: &Prefs) -> f32 {
     (p.overlay_size as f32 * if p.second_line { 2.48 } else { 1.55 } + 24.).ceil()
 }
 
-pub fn scene<'a>(session: &'a Session, sheet: &'a Sheet, p: &Prefs, frame: Frame) -> Scene<'a> {
+pub fn scene<'a>(
+    session: &'a Session,
+    sheet: &'a PreparedSheet,
+    p: &Prefs,
+    frame: Frame,
+) -> Scene<'a> {
     let mut scene = Scene {
         time: frame.time,
         transparent: true,
@@ -89,10 +94,10 @@ pub fn scene<'a>(session: &'a Session, sheet: &'a Sheet, p: &Prefs, frame: Frame
         label.strip = true;
         label.center = true;
         label.marquee = Some(elapsed);
-        if let Some(r) = row.filter(|r| p.words && !r.timing.is_empty()) {
+        if let (Some(index), Some(r)) = (active, row.filter(|r| p.words && !r.timing.is_empty())) {
             label.sweep = Sweep::at(r, ms);
             label.alpha = 0.42;
-            label.poses = words::poses(r, ms, None);
+            label.poses = sheet.poses(index, ms, None);
         }
         scene.labels.push(label);
     }
@@ -122,7 +127,8 @@ mod tests {
             "[1]Day(100,950)\n[1]Night(11000,800)",
             Some("[00:00.1]白天"),
         )
-        .unwrap();
+        .unwrap()
+        .into();
         let session = Session::default();
         let mut prefs = Prefs::default();
         let frame = || Frame {
@@ -144,7 +150,8 @@ mod tests {
             "[1]Day(100,450)light(550,650)\n[1]Night(1400,700)",
             Some("[00:00.1]白天"),
         )
-        .unwrap();
+        .unwrap()
+        .into();
         let mut p = Prefs {
             offset: 100,
             ..Default::default()

@@ -1,11 +1,11 @@
-//! Time evaluation for the glyphs of one line. Keep the syllable sweep independent
-//! of WordShineGrouping, which only changes the emphasis and lift timeline.
+//! Precompute lift and emphasis when lyrics change. The highlight sweep still
+//! reads the original UTF-16 timing directly from the sheet.
 use crate::{critical, floating_progress, glow};
-use spotilyrics_core::{Row, byte_at_utf16};
+use spotilyrics_core::{Row, Sheet, byte_at_utf16};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub bytes: Range<usize>,
     pub lift: f32,
@@ -128,60 +128,159 @@ pub fn scale_envelope(t: f64, response: f64, lead: f64) -> f64 {
         critical(lead, response) * (1. - critical(t - lead, response))
     }
 }
-/// Lift in logical pixels. A release time is relative to the previous row losing focus.
-pub fn poses(row: &Row, ms: i64, release: Option<f64>) -> Vec<Pose> {
-    let weight = release.map_or(1., |dt| {
-        (1. - floating_progress(dt / 240.)) / (1. - floating_progress(0.))
-    }) as f32;
-    if weight <= 0. || row.timing.is_empty() || row.text.len() > 4096 {
-        return vec![];
-    }
-    let mut out = Vec::new();
-    for w in words(row) {
-        let elapsed = (ms - w.start) as f64;
-        if elapsed < 0. {
-            continue;
-        }
-        let duration = (w.end - w.start).max(1) as f64;
-        if !w.emphasis {
-            let t = elapsed / (duration.clamp(900., 1300.) * 1.76).round_ties_even();
-            out.push(Pose {
-                word: w.bytes.clone(),
-                bytes: w.bytes,
-                lift: 4. * weight * floating_progress(t) as f32,
-                glow: 0.,
-                scale: 1.,
-            });
-            continue;
-        }
-        let text = &row.text[w.bytes.clone()];
-        let spans: Vec<_> = text
-            .grapheme_indices(true)
-            .filter(|(_, g)| !g.trim().is_empty())
+/// A sheet is immutable once prepared so timing and byte ranges always match.
+/// The main and floating surfaces share this data, even when seeking separately.
+#[derive(Default)]
+pub struct PreparedSheet {
+    sheet: Sheet,
+    animations: Vec<Voices>,
+}
+
+struct Voices {
+    lead: Timeline,
+    backing: Timeline,
+}
+
+impl From<Sheet> for PreparedSheet {
+    fn from(sheet: Sheet) -> Self {
+        let animations = sheet
+            .rows
+            .iter()
+            .map(|row| Voices {
+                lead: Timeline::new(row),
+                backing: row
+                    .backing_row
+                    .as_deref()
+                    .map(Timeline::new)
+                    .unwrap_or_default(),
+            })
             .collect();
-        let count = spans.len().max(1) as f64;
-        let step = (duration * 0.4 / count).min(400.);
-        let seconds = duration / 1000.;
-        let lead = seconds / (count * 0.5);
-        let response = seconds.min(3.);
-        for (i, (offset, g)) in spans.into_iter().enumerate() {
-            let t = (elapsed - ((i + 1) as f64 * step).round_ties_even()) / 1000.;
-            let start = w.bytes.start + offset;
-            let expand = scale_envelope(t, response, lead) * (seconds - 1.).clamp(0., 1.);
-            out.push(Pose {
-                bytes: start..start + g.len(),
-                lift: 4. * weight * critical(t, (duration / 1000.).min(3.)) as f32,
-                glow: weight * glow(elapsed / 1000., seconds) as f32,
-                scale: 1. + 0.14 * expand as f32 * weight,
-                word: w.bytes.clone(),
-            });
-        }
+        Self { sheet, animations }
     }
-    out
+}
+
+impl std::ops::Deref for PreparedSheet {
+    type Target = Sheet;
+    fn deref(&self) -> &Sheet {
+        &self.sheet
+    }
+}
+
+impl PreparedSheet {
+    pub fn poses(&self, index: usize, ms: i64, release: Option<f64>) -> Vec<Pose> {
+        self.animations[index].lead.poses(ms, release)
+    }
+    pub fn backing_poses(&self, index: usize, ms: i64) -> Vec<Pose> {
+        self.animations[index].backing.poses(ms, None)
+    }
+}
+
+#[derive(Default)]
+struct Timeline(Vec<Motion>);
+
+struct Motion {
+    word: Word,
+    glyphs: Box<[Range<usize>]>,
+}
+
+impl Timeline {
+    fn new(row: &Row) -> Self {
+        if row.timing.is_empty() || row.text.len() > 4096 {
+            return Self::default();
+        }
+        Self(
+            words(row)
+                .into_iter()
+                .map(|word| {
+                    let glyphs = if word.emphasis {
+                        row.text[word.bytes.clone()]
+                            .grapheme_indices(true)
+                            .filter(|(_, g)| !g.trim().is_empty())
+                            .map(|(offset, g)| {
+                                let start = word.bytes.start + offset;
+                                start..start + g.len()
+                            })
+                            .collect()
+                    } else {
+                        Box::default()
+                    };
+                    Motion { word, glyphs }
+                })
+                .collect(),
+        )
+    }
+
+    /// Lift in logical pixels. Release is measured from the previous row losing focus.
+    fn poses(&self, ms: i64, release: Option<f64>) -> Vec<Pose> {
+        let weight = release.map_or(1., |dt| {
+            (1. - floating_progress(dt / 240.)) / (1. - floating_progress(0.))
+        }) as f32;
+        if weight <= 0. {
+            return vec![];
+        }
+        let mut out = Vec::with_capacity(self.0.len());
+        for Motion { word: w, glyphs } in &self.0 {
+            if ms < w.start {
+                continue;
+            }
+            let elapsed = ms.saturating_sub(w.start) as f64;
+            let duration = w.end.saturating_sub(w.start).max(1) as f64;
+            if !w.emphasis {
+                let t = elapsed / (duration.clamp(900., 1300.) * 1.76).round_ties_even();
+                out.push(Pose {
+                    word: w.bytes.clone(),
+                    bytes: w.bytes.clone(),
+                    lift: 4. * weight * floating_progress(t) as f32,
+                    glow: 0.,
+                    scale: 1.,
+                });
+                continue;
+            }
+            let count = glyphs.len().max(1) as f64;
+            let step = (duration * 0.4 / count).min(400.);
+            let seconds = duration / 1000.;
+            let lead = seconds / (count * 0.5);
+            let response = seconds.min(3.);
+            for (i, bytes) in glyphs.iter().enumerate() {
+                let t = (elapsed - ((i + 1) as f64 * step).round_ties_even()) / 1000.;
+                let expand = scale_envelope(t, response, lead) * (seconds - 1.).clamp(0., 1.);
+                out.push(Pose {
+                    bytes: bytes.clone(),
+                    lift: 4. * weight * critical(t, response) as f32,
+                    glow: weight * glow(elapsed / 1000., seconds) as f32,
+                    scale: 1. + 0.14 * expand as f32 * weight,
+                    word: w.bytes.clone(),
+                });
+            }
+        }
+        out
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_voices_keep_independent_timing_across_seeks() {
+        let backing = Row {
+            text: "oh".into(),
+            timing: vec![[0, 2, 600, 1200, 0]],
+            ..Default::default()
+        };
+        let sheet = PreparedSheet::from(Sheet {
+            rows: vec![Row {
+                text: "lead".into(),
+                timing: vec![[0, 4, 200, 950, 0]],
+                backing_row: Some(Box::new(backing)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let lead = sheet.poses(0, 400, None);
+        assert_eq!(lead[0].bytes, 0..4);
+        assert_eq!(sheet.backing_poses(0, 800)[0].bytes, 0..2);
+        assert!(sheet.backing_poses(0, 400).is_empty());
+        assert_eq!(sheet.poses(0, 400, None), lead);
+    }
     #[test]
     fn group_crossing_and_non_bmp() {
         let row = Row {
@@ -211,10 +310,13 @@ mod tests {
             timing: vec![[0, 3, 400, 2200, 1]],
             ..Default::default()
         };
-        assert!(poses(&row, 399, None).is_empty());
-        let p = poses(&row, 2000, None);
+        let timeline = Timeline::new(&row);
+        assert!(timeline.poses(399, None).is_empty());
+        let p = timeline.poses(2000, None);
         assert_eq!(p.len(), 3);
         assert!(p[0].lift > p[2].lift && p[0].glow > 0.);
-        assert!(poses(&row, 2400, Some(240.)).is_empty());
+        assert!(timeline.poses(2400, Some(240.)).is_empty());
+        assert!(timeline.poses(399, None).is_empty());
+        assert_eq!(p, timeline.poses(2000, None));
     }
 }

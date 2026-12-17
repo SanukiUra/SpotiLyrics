@@ -6,6 +6,7 @@ use crate::{
     prefs::{Change, Prefs, Settings},
     ui::{Panel, Tool, Ui},
 };
+use spotilyrics_anim::words::PreparedSheet;
 use spotilyrics_core::{Command, Intent, Session, Sheet};
 use spotilyrics_lyrics::online::{Cancel, Candidate, Library, Loaded, Mode, Source};
 use std::{path::PathBuf, sync::mpsc, time::Instant};
@@ -58,7 +59,7 @@ pub struct Player {
     wake: crate::Wake,
     pub ui: Ui,
     pub session: Session,
-    pub sheet: Sheet,
+    pub sheet: PreparedSheet,
     original: Sheet,
     pub start: Instant,
     sampled: Instant,
@@ -90,7 +91,7 @@ impl Player {
             wake,
             ui,
             session: Session::default(),
-            sheet: Sheet::default(),
+            sheet: PreparedSheet::default(),
             original: Sheet::default(),
             cover: None,
             cover_changed: true,
@@ -162,7 +163,7 @@ impl Player {
         self.cover = None;
         self.cover_changed = true;
         self.cover_revision = self.cover_revision.wrapping_add(1);
-        self.sheet = Sheet::default();
+        self.sheet = PreparedSheet::default();
         self.original = Sheet::default();
         self.local = false;
         self.cached = false;
@@ -259,7 +260,7 @@ impl Player {
         if self.ui.prefs.traditional {
             spotilyrics_lyrics::locale::localize(&mut sheet, true);
         }
-        self.sheet = sheet;
+        self.sheet = sheet.into();
         self.local = true;
         self.cached = false;
         self.ui.chrome.error.clear();
@@ -436,11 +437,9 @@ impl Player {
                         }
                     }
                     Change::Traditional => {
-                        self.sheet.clone_from(&self.original);
-                        spotilyrics_lyrics::locale::localize(
-                            &mut self.sheet,
-                            self.ui.prefs.traditional,
-                        );
+                        let mut sheet = self.original.clone();
+                        spotilyrics_lyrics::locale::localize(&mut sheet, self.ui.prefs.traditional);
+                        self.sheet = sheet.into();
                         self.ui.reset();
                         if self.lookup.is_some() {
                             self.lookup(false);
@@ -518,7 +517,7 @@ impl Player {
                         self.ui.chrome.results.clear();
                     }
                     self.original = loaded.original;
-                    self.sheet = loaded.sheet;
+                    self.sheet = loaded.sheet.into();
                     self.cached = loaded.cached;
                     self.local = false;
                     self.ui.chrome.error.clear();
