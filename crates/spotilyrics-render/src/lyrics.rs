@@ -571,6 +571,8 @@ impl LyricsView {
                 blur_radius(focus.blur_level(i)) as f32,
                 q,
             );
+            // Browsing controls position and legibility only. Playback time
+            // still owns the vocal, translation and credit highlights.
             let sigma = if keep {
                 0.
             } else {
@@ -581,11 +583,7 @@ impl LyricsView {
                     self.writer.clone(),
                     Rect::new(a.x, y + 5. * u, a.w, geom.primary),
                     21. * u,
-                    lerp(
-                        if android && plus { 0.23 } else { 0.3 },
-                        1.,
-                        state.max(reading),
-                    ),
+                    lerp(if android && plus { 0.23 } else { 0.3 }, 1., state),
                 )
                 .role(Role::Translation);
                 writer.unit = s.unit;
@@ -643,10 +641,6 @@ impl LyricsView {
                         words::poses(line, ms, s.cjk_emphasis, (!on && !keep).then_some(elapsed));
                 }
             }
-            if reading > 0. {
-                main.alpha = lerp(main.alpha, 1., reading);
-                main.highlight = lerp(main.highlight, 1., reading);
-            }
             scene.labels.push(main);
             top += geom.primary;
             if geom.backing > 0. {
@@ -686,7 +680,7 @@ impl LyricsView {
                     &line.trans,
                     Rect::new(x, top, geom.width, geom.translation),
                     translation,
-                    lerp(inactive_translation, singing, state.max(reading)),
+                    lerp(inactive_translation, singing, state),
                 )
                 .role(Role::Translation);
                 push(&mut tr);
@@ -848,6 +842,76 @@ mod tests {
         assert!((blur_sigma(7., 1., true) - 4.54145).abs() < 0.0001);
         assert_eq!(blur_sigma(7., 1., true), blur_sigma(7., 2.5, true));
         assert!((blur_sigma(7., 2., false) - 3.22).abs() < 0.0001);
+    }
+    #[test]
+    fn browsing_keeps_playback_colors_and_word_progress_even_across_lines() {
+        let sheet = Sheet {
+            rows: (0..3)
+                .map(|i| {
+                    let start = i * 2000;
+                    Row {
+                        text: format!("Verse {i}"),
+                        trans: format!("Translation {i}"),
+                        start,
+                        end: start + 2000,
+                        timing: vec![[0, 5, start, start + 1800, 0]],
+                        ..Default::default()
+                    }
+                })
+                .collect(),
+            writer: "Writer".into(),
+            ..Default::default()
+        };
+        let mut fonts = Typography::default();
+        for plus in [false, true] {
+            let mut view = LyricsView::default();
+            let mut frame = |view: &mut LyricsView, time, ms| {
+                let mut scene = Scene {
+                    time,
+                    ..Default::default()
+                };
+                scene.material.plus_lighter = plus;
+                view.paint(
+                    &mut scene,
+                    &mut fonts,
+                    &sheet,
+                    Viewport {
+                        area: Rect::new(0., 0., 500., 820.),
+                        ms,
+                        style: LyricsStyle {
+                            anchor: Some(350.),
+                            ..Default::default()
+                        },
+                    },
+                );
+                scene
+            };
+            let initial = frame(&mut view, 0., 700);
+            view.scroll(-50., 0.1);
+            let paused = frame(&mut view, 0.2, 700);
+            assert_ne!(paused.labels[0].rect.y, initial.labels[0].rect.y);
+            assert_eq!(paused.labels.len(), 7);
+            for (a, b) in paused.labels.iter().zip(&initial.labels) {
+                assert_eq!(
+                    (a.alpha, a.highlight, a.sweep),
+                    (b.alpha, b.highlight, b.sweep)
+                );
+                assert_eq!(a.blur, 0.);
+            }
+            view.scroll(25., 0.3);
+            for (time, ms, i) in [(0.6, 1100, 0), (1.9, 2400, 1), (2.3, 2800, 1)] {
+                let scene = frame(&mut view, time, ms);
+                assert!(view.browsing());
+                let active = &scene.labels[2 * i];
+                assert_eq!(active.sweep, Sweep::at(&sheet.rows[i], ms));
+                assert!(active.alpha < active.highlight);
+                assert!(
+                    scene.labels[4..]
+                        .iter()
+                        .all(|l| l.alpha < 0.4 && l.sweep.is_none())
+                );
+            }
+        }
     }
     #[test]
     fn browse_releases_from_exact_position_even_if_song_advances() {
