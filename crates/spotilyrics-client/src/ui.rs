@@ -1,5 +1,6 @@
 //! Frame construction and input hit testing share the same physical coordinates.
 mod chrome;
+mod palette;
 use crate::prefs::Prefs;
 use chrome::Slider;
 pub use chrome::{Backdrop, Chrome, Panel, Tool};
@@ -48,6 +49,17 @@ enum Target {
     Action(Intent),
     Tool(Tool),
     Slider(Slider),
+    Palette(palette::Action),
+}
+impl Target {
+    fn contains(self, rect: Rect, (x, y): (f32, f32)) -> bool {
+        if self == Self::Palette(palette::Action::Wheel) {
+            let radius = rect.w * 0.5;
+            (x - rect.x - radius).hypot(y - rect.y - radius) <= radius
+        } else {
+            rect.contains(x, y)
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Press {
@@ -68,6 +80,7 @@ pub struct Ui {
     pub pointer: (f32, f32),
     hits: Vec<(Rect, Target)>,
     press: Option<Press>,
+    palette: Option<palette::Editor>,
     release: Option<(Target, Instant, f32)>,
     lyrics: LyricsView,
     pub prefs: Prefs,
@@ -114,7 +127,7 @@ impl Ui {
     pub fn overlay_preview(&self) -> std::borrow::Cow<'_, Prefs> {
         let mut value = std::borrow::Cow::Borrowed(&self.prefs);
         if let Some(Press {
-            target: Target::Slider(kind @ Slider::Blur),
+            target: Target::Slider(kind @ (Slider::Blur | Slider::Stroke | Slider::Overlay)),
             rect,
             ..
         }) = self.press
@@ -122,6 +135,9 @@ impl Ui {
             value
                 .to_mut()
                 .change(kind.change((self.pointer.0 - rect.x) / rect.w));
+        }
+        if let Some(editor) = self.color_preview() {
+            value.to_mut().change(editor.change());
         }
         value
     }
@@ -134,18 +150,18 @@ impl Ui {
     }
     pub fn down(&mut self) {
         let (x, y) = self.pointer;
-        self.press =
-            self.hits
-                .iter()
-                .rev()
-                .find(|(r, _)| r.contains(x, y))
-                .map(|&(rect, target)| Press {
-                    rect,
-                    target,
-                    x,
-                    y,
-                    time: Instant::now(),
-                });
+        self.press = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, target)| target.contains(*r, self.pointer))
+            .map(|&(rect, target)| Press {
+                rect,
+                target,
+                x,
+                y,
+                time: Instant::now(),
+            });
         self.release = None
     }
     fn pressure(&self, target: Target) -> f32 {
@@ -173,6 +189,10 @@ impl Ui {
         let (x, y) = self.pointer;
         let (dx, dy) = (x - p.x, y - p.y);
         match p.target {
+            Target::Palette(action) => {
+                self.finish_palette_input(action, p.rect);
+                None
+            }
             Target::Cover
                 if dx.abs() > p.rect.w.clamp(100., 350.) * 0.25 && dx.abs() > dy.abs() =>
             {
@@ -215,13 +235,22 @@ impl Ui {
         self.lyrics.follow(time)
     }
     pub fn is_dragging_control(&self) -> bool {
-        self.press
-            .is_some_and(|p| matches!(p.target, Target::Bar | Target::Slider(_) | Target::Cover))
+        self.press.is_some_and(|p| {
+            matches!(
+                p.target,
+                Target::Bar
+                    | Target::Slider(_)
+                    | Target::Cover
+                    | Target::Palette(palette::Action::Wheel | palette::Action::Brightness)
+            )
+        })
     }
     pub fn hovering(&self) -> bool {
-        self.hits.iter().any(|(r, t)| {
-            r.contains(self.pointer.0, self.pointer.1) && !matches!(t, Target::Tool(Tool::Ignore))
-        })
+        self.hits
+            .iter()
+            .rev()
+            .find(|(r, t)| t.contains(*r, self.pointer))
+            .is_some_and(|(_, t)| !matches!(t, Target::Tool(Tool::Ignore)))
     }
     pub fn position(&self, s: &Session, actual: u64) -> u64 {
         if let Some(Press {

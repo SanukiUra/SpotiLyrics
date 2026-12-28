@@ -3,8 +3,10 @@ struct Varying{
     @location(0) uv:vec2f,
     @location(1) @interpolate(flat) size:vec2f,
     @location(2) @interpolate(flat) style:vec4f,
+    @location(3) @interpolate(flat) rgb:f32,
 }
-@vertex fn vs(@builtin(vertex_index) id:u32,@location(0) rect:vec4f,@location(1) metrics:vec4f,@location(2) size:vec2f)->Varying{
+@vertex fn vs(@builtin(vertex_index) id:u32,@location(0) rect:vec4f,@location(1) metrics:vec4f,@location(2) dimensions:vec3f)->Varying{
+    let size=dimensions.xy;
     // A rounded edge or a subpixel-width progress bar can cover pixels
     // whose centers lie outside the nominal rectangle.
     let corner=vec2f(f32(id&1u),f32(id>>1u));
@@ -12,7 +14,7 @@ struct Varying{
     // signed distance. Only the artwork shadow has a non-zero sigma.
     let bleed=1.+3.*metrics.w;
     let uv=corner+(2.*corner-1.)*bleed/max(size,vec2f(.0001));
-    return Varying(vec4f(rect.xy+uv*rect.zw,0.,1.),uv,size,metrics);
+    return Varying(vec4f(rect.xy+uv*rect.zw,0.,1.),uv,size,metrics,dimensions.z);
 }
 @group(0) @binding(0) var atlas:texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler:sampler;
@@ -62,7 +64,7 @@ fn artwork(uv:vec2f, size:vec2f, origin:vec2f, side:f32, limit:f32)->vec4f{
     if kind>=3 && kind<23 {
         return vec4f(vec3f(1.),i.style.y*coverage(kind-3,i.uv,i.size));
     }
-    var color=vec3f(1.);
+    var color=unpack4x8unorm(u32(i.rgb)).bgr;
     let d=abs(i.uv-.5)*i.size-i.size*.5+i.style.x;
     let distance_to_edge=length(max(d,vec2f(0.)))+min(max(d.x,d.y),0.)-i.style.x;
     if kind==2 {
@@ -84,6 +86,15 @@ fn artwork(uv:vec2f, size:vec2f, origin:vec2f, side:f32, limit:f32)->vec4f{
         color=vec3f(.32,.83,.63);
     } else if kind==26 {
         color=vec3f(.055,.060,.076);
+    } else if kind==27 {
+        // Red starts at three o'clock. Hue increases clockwise in screen
+        // coordinates and saturation increases radially from white.
+        let p=2.*i.uv-1.;
+        let hue=atan2(p.y,select(p.x,1.,all(p==vec2f(0.))))/6.28318530718;
+        let rgb=clamp(abs(fract(hue+vec3f(0.,2./3.,1./3.))*6.-3.)-1.,vec3f(0.),vec3f(1.));
+        color=mix(vec3f(1.),rgb,clamp(length(p),0.,1.));
+    } else if kind==28 {
+        color*=clamp(i.uv.x,0.,1.);
     }
     return vec4f(color,alpha);
 }

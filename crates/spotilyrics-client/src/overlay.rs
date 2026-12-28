@@ -66,7 +66,10 @@ pub fn scene<'a>(
     let first_h = font * 1.52;
     let second_h = if second.is_empty() { 0. } else { font * 0.96 };
     let top = (h - first_h - second_h) * 0.5;
-    let clip = Rect::new(pad, 0., width, h);
+    let style = p.overlay_style(u);
+    // Leave room for the outer stroke at each end of a marquee.
+    let extra = (style.stroke_width + u).min(pad);
+    let clip = Rect::new(pad - extra, 0., width + 2. * extra, h);
     let elapsed = row.map_or(frame.time, |r| (ms - r.start).max(0) as f64 / 1000.);
     if let Some(gap) = breathing {
         if let Some(dots) = gap.dots(ms) {
@@ -75,11 +78,13 @@ pub fn scene<'a>(
                 (w * 0.5, top + first_h * 0.5),
                 (font / 34.).min(width / 59.),
                 dots,
+                style.color,
             );
         }
     } else {
         let mut label =
             Label::new(title, Rect::new(pad, top, width, first_h), font, 1.).role(Role::Lyric);
+        label.style = style;
         label.clip = Some(clip);
         label.unit = u;
         label.strip = true;
@@ -100,6 +105,7 @@ pub fn scene<'a>(
             0.73,
         )
         .role(Role::Translation);
+        tr.style = style;
         tr.clip = Some(clip);
         tr.unit = u;
         tr.strip = true;
@@ -145,6 +151,9 @@ mod tests {
         .into();
         let mut p = Prefs {
             offset: 100,
+            overlay_text_color: 0x7eff44,
+            overlay_stroke_color: 0x102e30,
+            overlay_stroke_width: 16,
             ..Default::default()
         };
         let session = Session::default();
@@ -169,6 +178,7 @@ mod tests {
         );
         assert!(s.labels[0].sweep.is_some());
         assert_eq!(s.labels[1].content, "白天");
+        assert!(s.labels.iter().all(|l| l.style == p.overlay_style(1.)));
         p.translation = false;
         assert_eq!(draw(&p).labels[1].content, "Night");
         p.second_line = false;

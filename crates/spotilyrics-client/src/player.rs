@@ -359,6 +359,9 @@ impl Player {
     pub fn tool(&mut self, tool: Tool) -> Option<HostAction> {
         match tool {
             Tool::Panel(panel) => {
+                if self.ui.dismiss_palette() && panel == Panel::Closed {
+                    return None;
+                }
                 self.search = None;
                 self.ui.chrome.results.clear();
                 self.ui.chrome.description.clear();

@@ -42,6 +42,7 @@ pub enum Slider {
     Main,
     Overlay,
     Blur,
+    Stroke,
 }
 impl Slider {
     pub fn change(self, t: f32) -> Change {
@@ -50,6 +51,7 @@ impl Slider {
             Self::Main => Change::Size(65 + 5 * (v * 17.).round() as i32),
             Self::Overlay => Change::OverlaySize(18 + (24. * v).round() as i32),
             Self::Blur => Change::OverlayBlur((40. * v).round() as i32),
+            Self::Stroke => Change::OverlayStrokeWidth((40. * v).round() as i32),
         }
     }
 }
@@ -165,7 +167,7 @@ fn player_name(raw: &str) -> String {
     }
     raw.trim_start_matches("org.mpris.MediaPlayer2.").to_owned()
 }
-fn text(
+pub(super) fn text(
     scene: &mut Scene<'_>,
     val: impl Into<String>,
     rect: Rect,
@@ -433,6 +435,10 @@ impl Ui {
     fn panel(&mut self, scene: &mut Scene<'_>, r: Rect, u: f32) {
         self.hot(r, Tool::Ignore);
         scene.add(r, Paint::Panel, 23. * u, 0.979);
+        if let Some(editor) = self.color_preview() {
+            self.palette_panel(scene, r, u, editor);
+            return;
+        }
         let (x, y, w) = (r.x + 20. * u, r.y, r.w - 40. * u);
         let title = match self.chrome.panel {
             Panel::Players => "本机播放器",
@@ -714,15 +720,16 @@ impl Ui {
                         p.overlay_click_through,
                     ),
                     ("桌面字号", OverlaySize(p.overlay_size), false),
-                    if self.chrome.backdrop == Backdrop::Radius {
-                        ("高斯模糊", OverlayBlur(p.overlay_blur), false)
+                    if self.chrome.backdrop == Backdrop::System {
+                        ("高斯模糊", SystemBlur, p.overlay_blur > 0)
                     } else {
-                        (
-                            "高斯模糊",
-                            SystemBlur,
-                            self.chrome.backdrop == Backdrop::System && p.overlay_blur > 0,
-                        )
+                        ("高斯模糊", OverlayBlur(p.overlay_blur), false)
                     },
+                    (
+                        "描边粗细",
+                        OverlayStrokeWidth(p.overlay_stroke_width),
+                        false,
+                    ),
                 ],
                 if self.chrome.backdrop == Backdrop::GnomeExtension {
                     [
@@ -750,7 +757,7 @@ impl Ui {
         for (i, (label, c, active)) in rows.iter().copied().enumerate() {
             let row = Rect::new(r.x, r.y + 44. * u + height * i as f32, r.w, height);
             let disabled = c == Online && self.chrome.offline
-                || c == SystemBlur && self.chrome.backdrop != Backdrop::System;
+                || matches!(c, OverlayBlur(_)) && self.chrome.backdrop != Backdrop::Radius;
             let act = if self.chrome.tab == 2 && i == 0 {
                 Tool::Desktop
             } else if disabled {
@@ -798,24 +805,36 @@ impl Ui {
                         0.75,
                     );
                 }
-                Size(n) | OverlaySize(n) | OverlayBlur(n) => {
+                Size(n) | OverlaySize(n) | OverlayBlur(n) | OverlayStrokeWidth(n) => {
                     let (kind, value, fraction) = match c {
                         Size(_) => (Slider::Main, format!("{n}%"), (n - 65) as f32 / 85.),
                         OverlayBlur(_) => (Slider::Blur, format!("{n} px"), n as f32 / 40.),
+                        OverlayStrokeWidth(_) => (
+                            Slider::Stroke,
+                            format!("{:.1} px", n as f32 / 10.),
+                            n as f32 / 40.,
+                        ),
                         _ => (Slider::Overlay, format!("{n} px"), (n - 18) as f32 / 24.),
                     };
                     let track = Rect::new(end - r.w * 0.53, row.y, r.w * 0.53 - 55. * u, height);
-                    self.hits.push((track, Target::Slider(kind)));
-                    let f = if let Some(press) =
+                    if !disabled {
+                        self.hits.push((track, Target::Slider(kind)));
+                    }
+                    let f = if disabled {
+                        0.
+                    } else if let Some(press) =
                         self.press.filter(|p| p.target == Target::Slider(kind))
                     {
                         ((self.pointer.0 - press.rect.x) / press.rect.w).clamp(0., 1.)
                     } else {
                         fraction
                     };
-                    let value = if f != fraction {
+                    let value = if disabled {
+                        "不可用".to_owned()
+                    } else if f != fraction {
                         match kind.change(f) {
                             Size(v) => format!("{v}%"),
+                            OverlayStrokeWidth(v) => format!("{:.1} px", v as f32 / 10.),
                             OverlaySize(v) | OverlayBlur(v) => format!("{v} px"),
                             _ => value,
                         }
@@ -827,7 +846,7 @@ impl Ui {
                         Rect::new(track.x, center - 2. * u, track.w, 4. * u),
                         Paint::White,
                         2. * u,
-                        0.2,
+                        0.2 * alpha,
                     );
                     scene.add(
                         Rect::new(track.x, center - 2. * u, x - track.x, 4. * u),
@@ -839,7 +858,7 @@ impl Ui {
                         Rect::new(x - 7. * u, center - 7. * u, 14. * u, 14. * u),
                         Paint::White,
                         7. * u,
-                        1.,
+                        alpha,
                     );
                     text(
                         scene,
@@ -847,7 +866,7 @@ impl Ui {
                         Rect::new(end - 46. * u, row.y, 48. * u, height),
                         13.5 * u,
                         Role::Medium,
-                        0.9,
+                        0.94 * alpha,
                         true,
                     );
                 }
@@ -892,6 +911,13 @@ impl Ui {
                     );
                 }
             }
+        }
+        if self.chrome.tab == 2 {
+            self.color_buttons(
+                scene,
+                Rect::new(r.x, r.y + 44. * u + height * 6., r.w, height),
+                u,
+            );
         }
         for (n, note) in notes.into_iter().enumerate() {
             text(
@@ -1097,6 +1123,46 @@ impl Ui {
 mod tests {
     use super::*;
     use spotilyrics_render::{FontAvailability, SfPro};
+    #[test]
+    fn desktop_blur_control_follows_the_compositor() {
+        for backdrop in [
+            Backdrop::Radius,
+            Backdrop::System,
+            Backdrop::GnomeExtension,
+            Backdrop::Unavailable,
+        ] {
+            let mut ui = Ui::default();
+            ui.chrome.tab = 2;
+            ui.chrome.backdrop = backdrop;
+            ui.prefs.overlay_blur = 23;
+            let mut scene = Scene::default();
+            ui.settings(&mut scene, Rect::new(0., 0., 376., 449.), 1.);
+            let blur = scene
+                .labels
+                .iter()
+                .find(|l| l.content == "高斯模糊")
+                .unwrap();
+            let disabled = matches!(backdrop, Backdrop::GnomeExtension | Backdrop::Unavailable);
+            assert_eq!(blur.alpha < 0.5, disabled);
+            assert_eq!(
+                ui.hits
+                    .iter()
+                    .any(|(_, t)| *t == Target::Slider(Slider::Blur)),
+                backdrop == Backdrop::Radius
+            );
+            assert_eq!(
+                ui.hits
+                    .iter()
+                    .any(|(_, t)| *t == Target::Tool(Tool::Set(Change::SystemBlur))),
+                backdrop == Backdrop::System
+            );
+            assert!(
+                ui.hits
+                    .iter()
+                    .any(|(_, t)| *t == Target::Slider(Slider::Stroke))
+            );
+        }
+    }
     #[test]
     fn unavailable_font_options_are_dimmed_and_inert_for_every_profile() {
         for sf_pro in [

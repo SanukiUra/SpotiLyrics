@@ -37,7 +37,7 @@ pub struct Renderer {
     background: Option<Background>,
     pyramid: Option<super::pyramid::Pyramid>,
     stream: draw::Stream,
-    quads: Vec<[f32; 10]>,
+    quads: Vec<[f32; 11]>,
     shapes: Vec<super::Shape>,
     config: g::SurfaceConfiguration,
     presented: u64,
@@ -172,7 +172,7 @@ impl Graphics {
     }
 }
 impl super::Shape {
-    pub(super) fn quad(self, sx: f32, sy: f32) -> [f32; 10] {
+    pub(super) fn quad(self, sx: f32, sy: f32) -> [f32; 11] {
         let r = self.rect;
         [
             r.x * sx - 1.,
@@ -185,6 +185,7 @@ impl super::Shape {
             self.sigma,
             r.w,
             r.h,
+            self.rgb as f32,
         ]
     }
 }
@@ -200,7 +201,7 @@ pub(super) fn controls(
         ("vs", "fs"),
         format,
         &[draw::instances(
-            &g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x2],
+            &g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x3],
         )],
         Some(g::BlendState::ALPHA_BLENDING),
         false,
@@ -421,7 +422,7 @@ impl Renderer {
         // Positions are in physical pixels. Device resize invalidates
         // every normalized quad. In normal playback only the progress
         // fill, a pressed button or a breathing dot usually changes.
-        self.quads.resize(scene.shapes.len(), [0.; 10]);
+        self.quads.resize(scene.shapes.len(), [0.; 11]);
         self.shapes.truncate(scene.shapes.len());
         let (sx, sy) = (2. / width as f32, -2. / height as f32);
         for (i, shape) in scene.shapes.iter().enumerate() {

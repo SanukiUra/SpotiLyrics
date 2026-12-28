@@ -216,16 +216,17 @@ impl Interlude {
 
 /// The entire 52 × 13 group scales around a fixed center. In particular,
 /// the spacing and the dot diameters must breathe in unison.
-pub fn paint_dots(scene: &mut Scene<'_>, center: (f32, f32), unit: f32, dots: Dots) {
+pub fn paint_dots(scene: &mut Scene<'_>, center: (f32, f32), unit: f32, dots: Dots, color: u32) {
     let scale = unit * dots.scale as f32;
     let side = 13. * scale;
     for (i, light) in dots.lights.iter().enumerate() {
         let x = center.0 + (i as f32 - 1.) * 19.5 * scale;
-        scene.add(
+        scene.tinted(
             Rect::new(x - side * 0.5, center.1 - side * 0.5, side, side),
             Paint::White,
             side * 0.5,
             (dots.opacity * light) as f32,
+            color,
         );
     }
 }
@@ -532,7 +533,7 @@ impl LyricsView {
                 .checked_sub(1)
                 .map_or(a.y, |j| top(j) + self.layout[j].height);
             if upper.max(a.y) <= center_y - radius && top(i).min(a.y + a.h) >= center_y + radius {
-                paint_dots(scene, (center_x, center_y), unit, dots);
+                paint_dots(scene, (center_x, center_y), unit, dots, 0xffffff);
             }
         }
         let [primary, translation, backing] = s.sizes();

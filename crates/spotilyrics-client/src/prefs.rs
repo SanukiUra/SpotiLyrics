@@ -23,6 +23,10 @@ pub struct Prefs {
     pub size: i32,
     pub overlay_size: i32,
     pub overlay_blur: i32,
+    pub overlay_text_color: u32,
+    pub overlay_stroke_color: u32,
+    /// Tenths of a logical pixel.
+    pub overlay_stroke_width: i32,
     pub offset: i32,
     pub plus_lighter: bool,
     pub advanced: bool,
@@ -46,6 +50,9 @@ impl Default for Prefs {
             size: 100,
             overlay_size: 28,
             overlay_blur: 0,
+            overlay_text_color: 0xffffff,
+            overlay_stroke_color: 0,
+            overlay_stroke_width: 12,
             offset: 0,
             plus_lighter: true,
             advanced: true,
@@ -71,6 +78,9 @@ pub enum Change {
     Size(i32),
     OverlaySize(i32),
     OverlayBlur(i32),
+    OverlayTextColor(u32),
+    OverlayStrokeColor(u32),
+    OverlayStrokeWidth(i32),
     SystemBlur,
     Light,
     Advanced,
@@ -85,6 +95,9 @@ impl Prefs {
         self.size = self.size.clamp(65, 150);
         self.overlay_size = self.overlay_size.clamp(18, 42);
         self.overlay_blur = self.overlay_blur.clamp(0, 40);
+        self.overlay_stroke_width = self.overlay_stroke_width.clamp(0, 40);
+        self.overlay_text_color &= 0xffffff;
+        self.overlay_stroke_color &= 0xffffff;
         if self.preferred != "best" && Source::parse(&self.preferred).is_none() {
             self.preferred = "QQMusic".into();
         }
@@ -124,9 +137,19 @@ impl Prefs {
             Change::Size(n) => self.size = n,
             Change::OverlaySize(n) => self.overlay_size = n,
             Change::OverlayBlur(n) => self.overlay_blur = n,
+            Change::OverlayTextColor(rgb) => self.overlay_text_color = rgb,
+            Change::OverlayStrokeColor(rgb) => self.overlay_stroke_color = rgb,
+            Change::OverlayStrokeWidth(n) => self.overlay_stroke_width = n,
             Change::SystemBlur => self.overlay_blur = if self.overlay_blur > 0 { 0 } else { 18 },
         }
         self.clamp()
+    }
+    pub fn overlay_style(&self, dpi: f32) -> spotilyrics_render::TextStyle {
+        spotilyrics_render::TextStyle {
+            color: self.overlay_text_color,
+            stroke_color: self.overlay_stroke_color,
+            stroke_width: self.overlay_stroke_width as f32 * dpi / 10.,
+        }
     }
     pub fn fonts(&self) -> spotilyrics_render::FontOptions {
         spotilyrics_render::FontOptions {
@@ -159,6 +182,11 @@ fn read(path: &Path) -> Option<Prefs> {
     let mut cfg = serde_json::to_value(Prefs::default()).ok()?;
     // Ignore individual mistyped settings without losing all others.
     for (key, from) in obj.as_object()? {
+        if matches!(key.as_str(), "overlayTextColor" | "overlayStrokeColor")
+            && from.as_u64().is_none_or(|n| n > 0xffffff)
+        {
+            continue;
+        }
         if let Some(to) = cfg.get_mut(key)
             && (from.is_boolean() && to.is_boolean()
                 || from.is_string() && to.is_string()
@@ -282,6 +310,34 @@ mod tests {
             assert_eq!((p.fonts().system_western, p.fonts().system_cjk), (a, b));
             assert_eq!(p.size, 95);
         }
+    }
+    #[test]
+    fn desktop_colors_are_independent_and_invalid_values_do_not_reset_other_prefs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        fs::write(&file, r#"{"size":95,"overlayTextColor":-1,"overlayStrokeColor":16777216,"overlayStrokeWidth":45}"#).unwrap();
+        let mut p = read(&file).unwrap();
+        assert_eq!(
+            (
+                p.size,
+                p.overlay_text_color,
+                p.overlay_stroke_color,
+                p.overlay_stroke_width
+            ),
+            (95, 0xffffff, 0, 40)
+        );
+        p.change(Change::OverlayTextColor(0x00aef2));
+        p.change(Change::OverlayStrokeColor(0xffcd54));
+        p.change(Change::OverlayStrokeWidth(17));
+        persist(&file, &p).unwrap();
+        assert_eq!(read(&file).unwrap(), p);
+        let style = p.overlay_style(2.);
+        assert_eq!(
+            (style.color, style.stroke_color, style.stroke_width),
+            (0x00aef2, 0xffcd54, 3.4)
+        );
+        p.change(Change::OverlayStrokeWidth(-3));
+        assert_eq!(p.overlay_style(2.).stroke_width, 0.);
     }
     #[test]
     fn migrate_overlay_to_transparent_background_only() {

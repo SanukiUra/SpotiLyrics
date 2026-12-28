@@ -73,6 +73,8 @@ pub enum Paint {
     Panel,
     Accent,
     Dark,
+    ColorWheel,
+    Brightness,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Shape {
@@ -81,6 +83,7 @@ pub struct Shape {
     radius: f32,
     alpha: f32,
     sigma: f32,
+    rgb: u32,
 }
 #[derive(Default)]
 pub struct Scene<'a> {
@@ -97,6 +100,10 @@ pub struct Scene<'a> {
 }
 impl Scene<'_> {
     pub fn add(&mut self, rect: Rect, paint: Paint, radius: f32, alpha: f32) {
+        self.tinted(rect, paint, radius, alpha, 0xffffff);
+    }
+    /// Solid sRGB swatches and a value ramp share the rounded shape pipeline.
+    pub fn tinted(&mut self, rect: Rect, paint: Paint, radius: f32, alpha: f32, rgb: u32) {
         if rect.w > 0. && rect.h > 0. && alpha > 0. {
             self.shapes.push(Shape {
                 rect,
@@ -104,6 +111,7 @@ impl Scene<'_> {
                 radius: radius.min(rect.w.min(rect.h) * 0.5),
                 alpha,
                 sigma: 0.,
+                rgb: rgb & 0xffffff,
             })
         }
     }
@@ -128,6 +136,7 @@ impl Scene<'_> {
             radius: radius.min(side * 0.5),
             alpha,
             sigma,
+            rgb: 0,
         });
         self.add(rect, Paint::Cover, radius, 1.);
     }

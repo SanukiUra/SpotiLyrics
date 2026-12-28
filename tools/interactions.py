@@ -116,8 +116,48 @@ try:
     assert max(clear.crop((20,12,130,65)).getextrema()[0])<5
     assert clear.getextrema()[0][1]>204
     assert not ({'overlayArtwork','overlayOpacity','artworkOpacity','artworkBlur'} & json.loads(config.read_text()).keys())
-    key('Escape')
     print('OK · transparent overlay, no cover or background fill',flush=True)
+    # Changes must be visible in a paused overlay before settings are saved.
+    slider(435,740,'overlayStrokeWidth',0)
+    click(727,485)
+    shot('overlay-text-picker')
+    click(711,202)
+    pref('overlayTextColor',0xffffff)
+    red=shot('overlay-preview',overlay)
+    assert red.getextrema()[0][1]>204 and red.getextrema()[1][1]<115
+    click(710,540)
+    restored=shot('overlay-cancel',overlay)
+    assert restored.getextrema()[1][1]>204
+    click(727,485)
+    click(711,202)
+    click(903,540)
+    pref('overlayTextColor',0xff5266)
+    slider(435,960,'overlayStrokeWidth',40)
+    click(962,485)
+    click(899,202)
+    click(903,540)
+    pref('overlayStrokeColor',0x508bff)
+    outlined=shot('overlay-outlined',overlay)
+    assert outlined.getextrema()[2][1]>213 and outlined.getextrema()[0][1]>204
+    assert max(c[1] for c in outlined.crop((20,12,130,65)).getextrema())<5
+    click(962,485)
+    click(635,202)
+    key('Escape')
+    pref('overlayStrokeColor',0x508bff)
+    click(727,485)
+    x('mousemove','--window',main,805,347,'mousedown',1)
+    try:
+        x('mousemove','--window',main,950,347)
+        time.sleep(.16)
+    finally:
+        x('mouseup',1)
+    click(803,493)
+    click(903,540)
+    wait(lambda:json.loads(config.read_text())['overlayTextColor']!=0xff5266)
+    rgb=json.loads(config.read_text())['overlayTextColor']
+    assert 120<=(rgb>>16)<=135 and (rgb&0xffff)<0x0303,hex(rgb)
+    key('Escape')
+    print('OK · live presets, wheel, brightness, cancel and save, colored stroke at 0–4 px',flush=True)
     x('mousemove','--window',overlay,120,38,'click',3)
     wait(lambda:len(windows())==1)
     print('OK · drag overlay, synchronized seek, secondary click closes overlay alone',flush=True)

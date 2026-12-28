@@ -139,9 +139,32 @@ mod tests {
             (3.5, 1.),
             (4., 0.96),
         ] {
-            let mut quads = vec![];
+            let mut scene = crate::Scene::default();
             let mut shapes = vec![];
-            for id in 0..COLS * ROWS {
+            let icons = [
+                Paint::Play,
+                Paint::Pause,
+                Paint::Previous,
+                Paint::Next,
+                Paint::Shuffle,
+                Paint::Repeat,
+                Paint::RepeatOne,
+                Paint::Wave,
+                Paint::Chevron,
+                Paint::Folder,
+                Paint::Desktop,
+                Paint::Settings,
+                Paint::Expand,
+                Paint::Search,
+                Paint::Translate,
+                Paint::Refresh,
+                Paint::Close,
+                Paint::Check,
+                Paint::Back,
+                Paint::Collapse,
+            ];
+            assert_eq!(icons.len(), COLS * ROWS);
+            for (id, icon) in icons.into_iter().enumerate() {
                 let size = match id {
                     0 | 1 => 39.6,
                     2 | 3 => 30.6,
@@ -152,21 +175,14 @@ mod tests {
                     * pressure;
                 let x = (id % 5) as f32 * CELL as f32 + (CELL as f32 - size) * 0.5 + 0.351;
                 let y = (id / 5) as f32 * CELL as f32 + (CELL as f32 - size) * 0.5 + 0.627;
-                let (sx, sy) = (2. / W as f32, -2. / H as f32);
-                quads.push([
-                    x * sx - 1.,
-                    y * sy + 1.,
-                    size * sx,
-                    size * sy,
-                    0.,
-                    1.,
-                    (id + 3) as f32,
-                    0.,
-                    size,
-                    size,
-                ]);
+                scene.add(crate::Rect::new(x, y, size, size), icon, 0., 1.);
                 shapes.push((x, y, size));
             }
+            let quads: Vec<_> = scene
+                .shapes
+                .iter()
+                .map(|shape| shape.quad(2. / W as f32, -2. / H as f32))
+                .collect();
             stream.write(&device, &queue, &quads);
             let mut encoder = device.create_command_encoder(&Default::default());
             {
