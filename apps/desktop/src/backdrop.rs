@@ -1,4 +1,4 @@
-//! Native behind-window blur. Album blur is always rendered by the GPU.
+//! Native behind-window blur. The overlay itself contains only lyrics.
 use spotilyrics_client::ui::Backdrop;
 use winit::window::{Window, WindowId};
 

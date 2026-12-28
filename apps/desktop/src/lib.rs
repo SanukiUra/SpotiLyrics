@@ -220,7 +220,7 @@ impl App {
             self.overlay.as_ref().map(|o| o.window.as_ref()),
             self.overlay
                 .as_ref()
-                .map_or(0, |_| self.player.ui.overlay_preview().backdrop_radius()),
+                .map_or(0, |_| self.player.ui.overlay_preview().overlay_blur),
         );
         if let Some((epoch, path)) = Picker::take(&mut self.picker) {
             if epoch == self.player.track_epoch() {

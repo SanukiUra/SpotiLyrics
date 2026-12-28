@@ -114,7 +114,7 @@ impl Ui {
     pub fn overlay_preview(&self) -> std::borrow::Cow<'_, Prefs> {
         let mut value = std::borrow::Cow::Borrowed(&self.prefs);
         if let Some(Press {
-            target: Target::Slider(kind @ (Slider::Opacity | Slider::Blur)),
+            target: Target::Slider(kind @ Slider::Blur),
             rect,
             ..
         }) = self.press

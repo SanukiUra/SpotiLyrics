@@ -3,7 +3,7 @@ use crate::{prefs::Prefs, ui::Frame};
 use spotilyrics_anim::words::PreparedSheet;
 use spotilyrics_core::Session;
 use spotilyrics_render::{
-    Label, Paint, Rect, Role, Scene, Sweep,
+    Label, Rect, Role, Scene, Sweep,
     lyrics::{Interlude, paint_dots},
 };
 
@@ -66,16 +66,6 @@ pub fn scene<'a>(
     let second_h = if second.is_empty() { 0. } else { font * 0.96 };
     let top = (h - first_h - second_h) * 0.5;
     let clip = Rect::new(pad, 0., width, h);
-    let opacity = p.background_opacity() as f32 / 100.;
-    if p.overlay_artwork && opacity > 0. {
-        scene.cover_panel = Some(spotilyrics_render::CoverPanel {
-            opacity,
-            sigma: p.background_blur() as f32 * u,
-            corner: 18. * u,
-        });
-    } else {
-        scene.add(Rect::new(0., 0., w, h), Paint::Panel, 18. * u, opacity);
-    }
     let elapsed = row.map_or(frame.time, |r| (ms - r.start).max(0) as f64 / 1000.);
     if let Some(gap) = breathing {
         if let Some(dots) = gap.dots(ms) {
@@ -138,7 +128,7 @@ mod tests {
             size: (560, 100),
         };
         let s = scene(&session, &sheet, &prefs, frame());
-        assert_eq!(s.shapes.len(), 4);
+        assert_eq!(s.shapes.len(), 3);
         assert_eq!(s.labels.len(), 1);
         assert_eq!(s.labels[0].content, "Night");
         prefs.second_line = false;
@@ -172,6 +162,10 @@ mod tests {
         };
         let s = draw(&p);
         assert!(s.transparent);
+        assert!(
+            s.shapes.is_empty(),
+            "the compositor owns the entire background"
+        );
         assert!(s.labels[0].sweep.is_some());
         assert_eq!(s.labels[1].content, "白天");
         p.translation = false;

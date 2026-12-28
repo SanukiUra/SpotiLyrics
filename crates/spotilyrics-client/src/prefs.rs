@@ -22,11 +22,7 @@ pub struct Prefs {
     pub blur: bool,
     pub size: i32,
     pub overlay_size: i32,
-    pub overlay_artwork: bool,
-    pub overlay_opacity: i32,
     pub overlay_blur: i32,
-    pub artwork_opacity: i32,
-    pub artwork_blur: i32,
     pub offset: i32,
     pub plus_lighter: bool,
     pub advanced: bool,
@@ -49,11 +45,7 @@ impl Default for Prefs {
             blur: true,
             size: 100,
             overlay_size: 28,
-            overlay_artwork: false,
-            overlay_opacity: 84,
             overlay_blur: 0,
-            artwork_opacity: 88,
-            artwork_blur: 18,
             offset: 0,
             plus_lighter: true,
             advanced: true,
@@ -78,8 +70,6 @@ pub enum Change {
     Offset(i32),
     Size(i32),
     OverlaySize(i32),
-    OverlayBackground,
-    OverlayOpacity(i32),
     OverlayBlur(i32),
     SystemBlur,
     Light,
@@ -94,10 +84,7 @@ impl Prefs {
         self.offset = self.offset.clamp(-10000, 10000);
         self.size = self.size.clamp(65, 150);
         self.overlay_size = self.overlay_size.clamp(18, 42);
-        self.overlay_opacity = self.overlay_opacity.clamp(0, 100);
-        self.artwork_opacity = self.artwork_opacity.clamp(0, 100);
         self.overlay_blur = self.overlay_blur.clamp(0, 40);
-        self.artwork_blur = self.artwork_blur.clamp(0, 40);
         if self.preferred != "best" && Source::parse(&self.preferred).is_none() {
             self.preferred = "QQMusic".into();
         }
@@ -136,10 +123,6 @@ impl Prefs {
             Change::Offset(delta) => self.offset = self.offset.saturating_add(delta),
             Change::Size(n) => self.size = n,
             Change::OverlaySize(n) => self.overlay_size = n,
-            Change::OverlayBackground => self.overlay_artwork = !self.overlay_artwork,
-            Change::OverlayOpacity(n) if self.overlay_artwork => self.artwork_opacity = n,
-            Change::OverlayOpacity(n) => self.overlay_opacity = n,
-            Change::OverlayBlur(n) if self.overlay_artwork => self.artwork_blur = n,
             Change::OverlayBlur(n) => self.overlay_blur = n,
             Change::SystemBlur => self.overlay_blur = if self.overlay_blur > 0 { 0 } else { 18 },
         }
@@ -150,27 +133,6 @@ impl Prefs {
             system_western: self.system_western,
             system_cjk: self.system_cjk,
             traditional: self.traditional,
-        }
-    }
-    pub fn background_opacity(&self) -> i32 {
-        if self.overlay_artwork {
-            self.artwork_opacity
-        } else {
-            self.overlay_opacity
-        }
-    }
-    pub fn background_blur(&self) -> i32 {
-        if self.overlay_artwork {
-            self.artwork_blur
-        } else {
-            self.overlay_blur
-        }
-    }
-    pub fn backdrop_radius(&self) -> i32 {
-        if self.overlay_artwork {
-            0
-        } else {
-            self.overlay_blur
         }
     }
     pub fn at(&self, ms: u64) -> i64 {
@@ -206,6 +168,10 @@ fn read(path: &Path) -> Option<Prefs> {
         }
     }
     let mut prefs: Prefs = serde_json::from_value(cfg).ok()?;
+    // A former cover-only overlay must not enable a stale compositor radius.
+    if obj.get("overlayArtwork").and_then(|v| v.as_bool()) == Some(true) {
+        prefs.overlay_blur = 0;
+    }
     prefs.clamp();
     Some(prefs)
 }
@@ -318,23 +284,34 @@ mod tests {
         }
     }
     #[test]
-    fn independent_desktop_and_cover_effects_survive_restart() {
+    fn migrate_overlay_to_transparent_background_only() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
-        let mut p = Prefs::default();
-        p.change(Change::OverlayOpacity(0));
-        p.change(Change::OverlayBlur(26));
-        p.change(Change::OverlayBackground);
-        assert_eq!(p.backdrop_radius(), 0);
-        p.change(Change::OverlayOpacity(155));
-        p.change(Change::OverlayBlur(53));
-        persist(&file, &p).unwrap();
-        let mut p = read(&file).unwrap();
-        assert_eq!((p.background_opacity(), p.background_blur()), (100, 40));
-        p.change(Change::OverlayBackground);
-        assert_eq!((p.background_opacity(), p.background_blur()), (0, 26));
-        p.change(Change::SystemBlur);
-        assert_eq!(p.backdrop_radius(), 0);
+        for (cover, expected) in [(true, 0), (false, 26)] {
+            let old = serde_json::json!({
+                "overlayArtwork": cover, "artworkOpacity": 88, "artworkBlur": 18,
+                "overlayOpacity": 84, "overlayBlur": 26, "overlaySize": 31,
+            });
+            fs::write(&file, old.to_string()).unwrap();
+            let mut p = read(&file).unwrap();
+            assert_eq!((p.overlay_blur, p.overlay_size), (expected, 31));
+            p.change(Change::OverlayBlur(53));
+            persist(&file, &p).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            for key in [
+                "overlayArtwork",
+                "overlayOpacity",
+                "artworkOpacity",
+                "artworkBlur",
+            ] {
+                assert!(saved.get(key).is_none());
+            }
+            let mut p = read(&file).unwrap();
+            assert_eq!(p.overlay_blur, 40);
+            p.change(Change::SystemBlur);
+            assert_eq!(p.overlay_blur, 0);
+        }
     }
     #[test]
     fn reads_and_writes_only_the_configured_directory() {

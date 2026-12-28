@@ -65,7 +65,6 @@ pub struct Player {
     sampled: Instant,
     pub cover: Option<image::RgbaImage>,
     pub cover_changed: bool,
-    pub cover_revision: u64,
     settings: Settings,
     remote: Option<Remote>,
     lookup: Option<Job<Loaded>>,
@@ -95,7 +94,6 @@ impl Player {
             original: Sheet::default(),
             cover: None,
             cover_changed: true,
-            cover_revision: 0,
             settings,
             remote: None,
             lookup: None,
@@ -162,7 +160,6 @@ impl Player {
         self.cover_job = None;
         self.cover = None;
         self.cover_changed = true;
-        self.cover_revision = self.cover_revision.wrapping_add(1);
         self.sheet = PreparedSheet::default();
         self.original = Sheet::default();
         self.local = false;
@@ -198,7 +195,6 @@ impl Player {
             }
             self.cover = assets.artwork;
             self.cover_changed = true;
-            self.cover_revision = self.cover_revision.wrapping_add(1);
             self.fetch_cover();
             self.status();
         }
@@ -482,7 +478,6 @@ impl Player {
         if let Some(Ok(image)) = Job::take(&mut self.cover_job) {
             self.cover = Some(image);
             self.cover_changed = true;
-            self.cover_revision = self.cover_revision.wrapping_add(1);
         }
         if let Some(result) = Job::take(&mut self.import) {
             match result {

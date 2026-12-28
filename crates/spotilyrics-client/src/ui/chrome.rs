@@ -41,7 +41,6 @@ pub enum Tool {
 pub enum Slider {
     Main,
     Overlay,
-    Opacity,
     Blur,
 }
 impl Slider {
@@ -50,7 +49,6 @@ impl Slider {
         match self {
             Self::Main => Change::Size(65 + 5 * (v * 17.).round() as i32),
             Self::Overlay => Change::OverlaySize(18 + (24. * v).round() as i32),
-            Self::Opacity => Change::OverlayOpacity((100. * v).round() as i32),
             Self::Blur => Change::OverlayBlur((40. * v).round() as i32),
         }
     }
@@ -716,34 +714,25 @@ impl Ui {
                         p.overlay_click_through,
                     ),
                     ("桌面字号", OverlaySize(p.overlay_size), false),
-                    ("背景来源", OverlayBackground, false),
-                    (
-                        "背景不透明度",
-                        OverlayOpacity(p.background_opacity()),
-                        false,
-                    ),
-                    if p.overlay_artwork || self.chrome.backdrop == Backdrop::Radius {
-                        ("高斯模糊", OverlayBlur(p.background_blur()), false)
+                    if self.chrome.backdrop == Backdrop::Radius {
+                        ("高斯模糊", OverlayBlur(p.overlay_blur), false)
                     } else {
                         (
-                            "窗口背景模糊",
+                            "高斯模糊",
                             SystemBlur,
                             self.chrome.backdrop == Backdrop::System && p.overlay_blur > 0,
                         )
                     },
                 ],
-                if !p.overlay_artwork && self.chrome.backdrop == Backdrop::GnomeExtension {
+                if self.chrome.backdrop == Backdrop::GnomeExtension {
                     [
-                        "窗口模糊需启用 SpotiLyrics GNOME 扩展。",
-                        "也可切换到歌曲封面，独立调节模糊。",
+                        "启用 SpotiLyrics GNOME 扩展后可调节模糊。",
+                        "背景保持透明。",
                     ]
-                } else if !p.overlay_artwork && self.chrome.backdrop == Backdrop::Unavailable {
-                    [
-                        "当前系统未提供窗口后方模糊。",
-                        "选择歌曲封面可调节高斯模糊。",
-                    ]
-                } else if !p.overlay_artwork && self.chrome.backdrop == Backdrop::System {
-                    ["窗口模糊的强度由系统控制。", "选择歌曲封面可调节高斯模糊。"]
+                } else if self.chrome.backdrop == Backdrop::Unavailable {
+                    ["当前系统未提供窗口后方模糊。", "背景保持透明。"]
+                } else if self.chrome.backdrop == Backdrop::System {
+                    ["模糊强度由系统控制。", "关闭后背景完全透明。"]
                 } else if cfg!(target_os = "android") {
                     [
                         "拖动悬浮窗改变位置，双击关闭。",
@@ -786,20 +775,11 @@ impl Ui {
             let end = r.x + r.w - 4. * u;
             let center = row.y + height * 0.5;
             match c {
-                Preferred | OverlayBackground => {
-                    let label = if c == OverlayBackground {
-                        if p.overlay_artwork {
-                            "歌曲封面"
-                        } else {
-                            "窗口后方"
-                        }
-                        .to_owned()
-                    } else {
-                        Source::parse(&p.preferred).map_or_else(
-                            || "跨源最佳匹配".to_owned(),
-                            |s| format!("{}优先", s.name()),
-                        )
-                    };
+                Preferred => {
+                    let label = Source::parse(&p.preferred).map_or_else(
+                        || "跨源最佳匹配".to_owned(),
+                        |s| format!("{}优先", s.name()),
+                    );
                     let mut l = Label::new(
                         label,
                         Rect::new(end - 174. * u, row.y, 152. * u, height),
@@ -818,10 +798,9 @@ impl Ui {
                         0.75,
                     );
                 }
-                Size(n) | OverlaySize(n) | OverlayOpacity(n) | OverlayBlur(n) => {
+                Size(n) | OverlaySize(n) | OverlayBlur(n) => {
                     let (kind, value, fraction) = match c {
                         Size(_) => (Slider::Main, format!("{n}%"), (n - 65) as f32 / 85.),
-                        OverlayOpacity(_) => (Slider::Opacity, format!("{n}%"), n as f32 / 100.),
                         OverlayBlur(_) => (Slider::Blur, format!("{n} px"), n as f32 / 40.),
                         _ => (Slider::Overlay, format!("{n} px"), (n - 18) as f32 / 24.),
                     };
@@ -836,7 +815,7 @@ impl Ui {
                     };
                     let value = if f != fraction {
                         match kind.change(f) {
-                            Size(v) | OverlayOpacity(v) => format!("{v}%"),
+                            Size(v) => format!("{v}%"),
                             OverlaySize(v) | OverlayBlur(v) => format!("{v} px"),
                             _ => value,
                         }

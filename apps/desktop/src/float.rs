@@ -23,7 +23,6 @@ pub struct Floating {
     pub window: Arc<Window>,
     size: (u32, u32),
     height: f32,
-    cover_revision: Option<u64>,
     cursor: PhysicalPosition<f64>,
     anchor: Option<PhysicalPosition<f64>>,
 }
@@ -51,7 +50,6 @@ impl Floating {
         } else {
             let renderer = pollster::block_on(graphics.overlay(self.window.clone(), w, h))
                 .map_err(Error::Backend)?;
-            self.cover_revision = None;
             self.gpu = Some(renderer);
         }
         self.window.request_redraw();
@@ -73,10 +71,6 @@ impl Floating {
         let prefs = preview.as_ref();
         let dpi = self.window.scale_factor() as f32;
         renderer.typography().configure_at_scale(prefs.fonts(), dpi);
-        if prefs.overlay_artwork && self.cover_revision != Some(player.cover_revision) {
-            renderer.artwork(player.artwork());
-            self.cover_revision = Some(player.cover_revision);
-        }
         let height = overlay::logical_height(prefs);
         if self.height != height {
             self.height = height;
@@ -210,7 +204,6 @@ impl DesktopOverlayProvider for Host<'_> {
             gpu: None,
             window,
             size: (0, 0),
-            cover_revision: None,
             height,
             cursor: PhysicalPosition::default(),
             anchor: None,

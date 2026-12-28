@@ -39,7 +39,6 @@ struct View {
     gpu: Renderer,
     size: (u32, u32),
     dpi: f32,
-    cover_revision: Option<u64>,
     next: Repaint,
 }
 pub struct Runtime {
@@ -154,7 +153,6 @@ impl Runtime {
                 gpu,
                 size,
                 dpi,
-                cover_revision: None,
                 next: Repaint::Now,
             });
         }
@@ -208,12 +206,8 @@ impl Runtime {
             view.gpu
                 .typography()
                 .configure_at_scale(prefs.fonts(), view.dpi);
-            if prefs.overlay_artwork && view.cover_revision != Some(self.player.cover_revision) {
-                view.gpu.artwork(self.player.artwork());
-                view.cover_revision = Some(self.player.cover_revision);
-            }
             let radius = if self.player.ui.chrome.backdrop == Backdrop::Radius {
-                prefs.backdrop_radius()
+                prefs.overlay_blur
             } else {
                 0
             };

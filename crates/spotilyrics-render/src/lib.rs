@@ -1,7 +1,5 @@
 //! Frame geometry and rendering. The original mesh uses normalized bottom-up positions.
-mod cover_panel;
 mod draw;
-pub use cover_panel::CoverPanel;
 mod gaussian;
 mod material;
 mod pyramid;
@@ -94,7 +92,6 @@ pub struct Scene<'a> {
     pub foreground: Option<usize>,
     /// Draw onto a clear surface instead of the fluid background.
     pub transparent: bool,
-    pub cover_panel: Option<CoverPanel>,
 }
 impl Scene<'_> {
     pub fn add(&mut self, rect: Rect, paint: Paint, radius: f32, alpha: f32) {

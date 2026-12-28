@@ -29,7 +29,6 @@ pub struct Renderer {
     // Fields drop in declaration order. Release consumers, then the queue,
     // device and finally the surface holding the native window.
     text: Text,
-    cover_panel: Option<super::cover_panel::CoverPass>,
     canvas: Canvas,
     present: g::RenderPipeline,
     pipeline: g::RenderPipeline,
@@ -307,7 +306,6 @@ impl Renderer {
             shapes: vec![],
             presented: 0,
             needs_frame: true,
-            cover_panel: None,
             text,
         })
     }
@@ -315,9 +313,6 @@ impl Renderer {
         &mut self.text.typography
     }
     pub fn artwork(&mut self, pixels: &[u8]) {
-        if let Some(panel) = &mut self.cover_panel {
-            panel.invalidate();
-        }
         assert_eq!(pixels.len(), 1024 * 1024 * 4);
         if let Some(bg) = &mut self.background {
             bg.artwork_rendered = false;
@@ -409,21 +404,12 @@ impl Renderer {
             size: [width, height],
         };
         let mut static_revision = None;
-        if let Some(style) = scene.cover_panel {
-            self.cover_panel
-                .get_or_insert_with(|| {
-                    super::cover_panel::CoverPass::new(&self.device, &self.texture)
-                })
-                .paint(&mut ctx, style);
-        } else {
-            self.cover_panel = None;
-            if !scene.transparent {
-                let bg = self.background.get_or_insert_with(|| {
-                    Background::new(ctx.device, draw::HDR, &self.texture, ctx.size)
-                });
-                bg.paint(&mut ctx, scene.time, scene.material);
-                static_revision = bg.static_revision();
-            }
+        if !scene.transparent {
+            let bg = self.background.get_or_insert_with(|| {
+                Background::new(ctx.device, draw::HDR, &self.texture, ctx.size)
+            });
+            bg.paint(&mut ctx, scene.time, scene.material);
+            static_revision = bg.static_revision();
         }
         // Positions are in physical pixels. Device resize invalidates
         // every normalized quad. In normal playback only the progress
@@ -448,7 +434,7 @@ impl Renderer {
                 ctx.encoder,
                 ctx.view,
                 "Player and controls",
-                !scene.transparent || scene.cover_panel.is_some(),
+                !scene.transparent,
             );
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
