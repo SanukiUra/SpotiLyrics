@@ -1,8 +1,10 @@
 //! Native behind-window blur. The overlay itself contains only lyrics.
 use spotilyrics_client::ui::Backdrop;
+#[cfg(not(windows))]
 use winit::window::{Window, WindowId};
 
 pub struct Controller {
+    #[cfg(not(windows))]
     last: Option<(WindowId, i32)>,
     kind: Backdrop,
     #[cfg(target_os = "linux")]
@@ -27,18 +29,38 @@ impl Controller {
         } else {
             (Backdrop::Unavailable, None)
         };
-        #[cfg(windows)]
-        let kind = Backdrop::System;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         let kind = Backdrop::Radius;
         Self {
+            #[cfg(not(windows))]
             last: None,
             kind,
             #[cfg(target_os = "linux")]
             gnome,
         }
     }
-    pub fn update(&mut self, window: Option<&Window>, radius: i32) -> Backdrop {
+    #[cfg(windows)]
+    pub fn update(
+        &mut self,
+        overlay: Option<&mut super::float::Floating>,
+        radius: i32,
+    ) -> Backdrop {
+        if let Some(overlay) = overlay {
+            self.kind = if overlay.blur(radius) {
+                Backdrop::Radius
+            } else {
+                Backdrop::Unavailable
+            };
+        }
+        self.kind
+    }
+    #[cfg(not(windows))]
+    pub fn update(
+        &mut self,
+        overlay: Option<&mut super::float::Floating>,
+        radius: i32,
+    ) -> Backdrop {
+        let window = overlay.map(|view| view.window.as_ref());
         let current = window.map(|w| (w.id(), radius));
         #[cfg(target_os = "linux")]
         if let Some(gnome) = &mut self.gnome {
@@ -58,14 +80,6 @@ impl Controller {
             #[cfg(target_os = "linux")]
             if self.kind == Backdrop::System && !kde(window, radius > 0) {
                 self.kind = Backdrop::Unavailable;
-            }
-            #[cfg(windows)]
-            {
-                self.kind = if acrylic(window, radius > 0) {
-                    Backdrop::System
-                } else {
-                    Backdrop::Unavailable
-                };
             }
             #[cfg(target_os = "macos")]
             {
@@ -121,33 +135,6 @@ fn kde(window: &Window, enable: bool) -> bool {
     result.is_ok_and(|c| c.check().is_ok()) && conn.flush().is_ok()
 }
 
-#[cfg(windows)]
-fn acrylic(window: &Window, enable: bool) -> bool {
-    use windows::Win32::{Foundation::HWND, Graphics::Dwm::*};
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = window.window_handle() else {
-        return false;
-    };
-    let RawWindowHandle::Win32(raw) = handle.as_raw() else {
-        return false;
-    };
-    let kind = if enable {
-        DWMSBT_TRANSIENTWINDOW
-    } else {
-        DWMSBT_NONE
-    };
-    // SAFETY: the HWND belongs to the borrowed window on the GUI thread.
-    // Unsupported DWM versions return an error instead of getting a fake blur.
-    unsafe {
-        DwmSetWindowAttribute(
-            HWND(raw.hwnd.get() as *mut _),
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            std::ptr::from_ref(&kind).cast(),
-            size_of_val(&kind) as u32,
-        )
-        .is_ok()
-    }
-}
 #[cfg(target_os = "macos")]
 fn macos(window: &Window, radius: i32) -> bool {
     use objc2_app_kit::NSView;

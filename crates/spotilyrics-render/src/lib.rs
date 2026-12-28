@@ -92,6 +92,8 @@ pub struct Scene<'a> {
     pub foreground: Option<usize>,
     /// Draw onto a clear surface instead of the fluid background.
     pub transparent: bool,
+    /// Whether another frame will follow this one during playback.
+    pub continuous: bool,
 }
 impl Scene<'_> {
     pub fn add(&mut self, rect: Rect, paint: Paint, radius: f32, alpha: f32) {

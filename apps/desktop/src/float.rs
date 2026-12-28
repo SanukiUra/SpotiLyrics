@@ -31,6 +31,13 @@ impl Floating {
     pub fn presented(&self) -> u64 {
         self.gpu.as_ref().map_or(0, Renderer::presented)
     }
+    #[cfg(windows)]
+    pub fn blur(&mut self, radius: i32) -> bool {
+        let pixels = radius as f32 * self.window.scale_factor() as f32;
+        self.gpu
+            .as_mut()
+            .is_some_and(|gpu| gpu.backdrop_blur(pixels))
+    }
     pub fn suspend(&mut self) {
         self.gpu = None;
     }
@@ -152,8 +159,8 @@ impl DesktopOverlayProvider for Host<'_> {
             .with_title("SpotiLyrics · 桌面歌词")
             .with_active(false)
             .with_decorations(false)
-            // On Windows the renderer supplies premultiplied BGRA to a
-            // layered HWND. Do not also enable winit's legacy DWM glass.
+            // Windows uses a composition target or a layered bitmap for
+            // alpha. Enabling winit's legacy DWM glass would add a frame.
             .with_transparent(!cfg!(windows))
             .with_resizable(true)
             .with_window_level(if options.topmost {
@@ -176,7 +183,10 @@ impl DesktopOverlayProvider for Host<'_> {
         #[cfg(target_os = "windows")]
         {
             use winit::platform::windows::WindowAttributesExtWindows;
-            attrs = attrs.with_skip_taskbar(true).with_undecorated_shadow(false);
+            attrs = attrs
+                .with_no_redirection_bitmap(true)
+                .with_skip_taskbar(true)
+                .with_undecorated_shadow(false);
         }
         if let Some(monitor) = self.events.primary_monitor() {
             let dpi = monitor.scale_factor() as f32;

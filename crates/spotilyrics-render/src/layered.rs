@@ -1,7 +1,8 @@
-//! A Win32 layered window composites premultiplied pixels over the desktop.
-//! Ordinary DXGI and Vulkan HWND swapchains can ignore alpha. Keep all text,
-//! gradients and blur on the shared GPU and transfer just the small overlay.
-//! No global window opacity, color key or desktop capture is involved.
+//! Win32 HWND swapchains can discard alpha. Send the same premultiplied
+//! lyric pixels to Windows Composition or a transparent layered bitmap.
+//! Only the app's own small texture is transferred from the shared GPU.
+mod composition;
+mod gaussian;
 use crate::draw;
 use std::{
     ptr::NonNull,
@@ -156,6 +157,15 @@ struct Pending {
     submission: g::SubmissionIndex,
 }
 
+// The caller releases any superseded transfer after the GPU fence.
+fn for_presentation<T>(pending: &mut Option<T>, next: T, continuous: bool) -> Option<T> {
+    if continuous {
+        pending.replace(next)
+    } else {
+        Some(next)
+    }
+}
+
 struct Frames {
     view: g::TextureView,
     texture: g::Texture,
@@ -163,7 +173,6 @@ struct Frames {
     ready: [Arc<AtomicU8>; 2],
     pending: Option<Pending>,
     stride: u32,
-    bitmap: Bitmap,
 }
 
 impl Frames {
@@ -173,7 +182,6 @@ impl Frames {
         if size > device.limits().max_buffer_size {
             return Err("Layered window exceeds the GPU transfer limit".to_owned());
         }
-        let bitmap = Bitmap::new(w, h)?;
         let texture = draw::texture(
             device,
             "Desktop lyrics BGRA",
@@ -198,12 +206,16 @@ impl Frames {
             ready: Default::default(),
             pending: None,
             stride,
-            bitmap,
         })
     }
 }
 
+enum Presenter {
+    Composite(composition::Composition),
+    Bitmap(Bitmap),
+}
 pub(super) struct Layered {
+    presenter: Presenter,
     frames: Frames,
     window: Box<dyn g::WindowHandle>,
 }
@@ -222,9 +234,31 @@ impl Layered {
         let g::rwh::RawWindowHandle::Win32(raw) = handle.as_raw() else {
             return Err("Missing HWND for desktop lyrics".into());
         };
-        ensure_layered(HWND(raw.hwnd.get() as *mut _))?;
+        let hwnd = HWND(raw.hwnd.get() as *mut _);
         let frames = Frames::new(device, w, h)?;
-        Ok(Self { frames, window })
+        let presenter = match composition::Composition::new(hwnd, w, h) {
+            Ok(view) => Presenter::Composite(view),
+            Err(error) => {
+                eprintln!("Windows Composition unavailable, using transparent lyrics: {error}");
+                ensure_layered(hwnd)?;
+                Presenter::Bitmap(Bitmap::new(w, h)?)
+            }
+        };
+        Ok(Self {
+            frames,
+            presenter,
+            window,
+        })
+    }
+    pub fn blur(&mut self, pixels: f32) -> bool {
+        match &mut self.presenter {
+            Presenter::Composite(view) => view.blur(pixels).unwrap_or_else(|error| {
+                eprintln!("Backdrop: {error}");
+                let _ = view.blur(0.);
+                false
+            }),
+            Presenter::Bitmap(_) => false,
+        }
     }
     pub fn config(&self) -> g::SurfaceConfiguration {
         g::SurfaceConfiguration {
@@ -240,6 +274,10 @@ impl Layered {
     }
     pub fn resize(&mut self, device: &g::Device, w: u32, h: u32) -> Result<(), String> {
         self.frames = Frames::new(device, w, h)?;
+        match &mut self.presenter {
+            Presenter::Composite(view) => view.resize(w, h).map_err(|e| e.to_string())?,
+            Presenter::Bitmap(bitmap) => *bitmap = Bitmap::new(w, h)?,
+        }
         Ok(())
     }
     pub fn view(&self) -> g::TextureView {
@@ -250,6 +288,7 @@ impl Layered {
         device: &g::Device,
         queue: &g::Queue,
         mut encoder: g::CommandEncoder,
+        continuous: bool,
         pre_present: impl FnOnce(),
     ) -> Result<bool, String> {
         let handle = self.window.window_handle().map_err(|e| e.to_string())?;
@@ -278,23 +317,56 @@ impl Layered {
             ready.store(if r.is_ok() { 1 } else { 2 }, Ordering::Release);
         });
         let next = Pending { slot, submission };
-        // Keep one frame in flight. Present the preceding readback while
-        // the GPU works on this one. Never wait for unrelated queue work.
-        let Some(current) = f.pending.replace(next) else {
+        // While playing, overlap the preceding transfer with this frame.
+        // While paused a settings edit may be the last frame for minutes.
+        // Display it now, even if another frame was in flight when paused.
+        let Some(current) = for_presentation(&mut f.pending, next, continuous) else {
             return Ok(false);
         };
         device
             .poll(g::PollType::WaitForSubmissionIndex(current.submission))
             .map_err(|e| e.to_string())?;
+        if !continuous && let Some(old) = f.pending.take() {
+            f.buffers[old.slot].unmap();
+        }
         if f.ready[current.slot].load(Ordering::Acquire) != 1 {
             return Err("Desktop lyrics GPU readback failed".into());
         }
         let buffer = &f.buffers[current.slot];
         pre_present();
-        let result = f
-            .bitmap
-            .show(hwnd, &buffer.get_mapped_range(..), f.stride as usize);
+        let result = {
+            let bytes = buffer.get_mapped_range(..);
+            match &mut self.presenter {
+                Presenter::Composite(view) => {
+                    view.show(&bytes, f.stride).map_err(|e| e.to_string())
+                }
+                Presenter::Bitmap(bitmap) => bitmap.show(hwnd, &bytes, f.stride as usize),
+            }
+        };
         buffer.unmap();
         result.map(|()| true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_presentation;
+
+    #[test]
+    fn overlay_alpha_edits_while_paused_present_the_latest_frame() {
+        let mut pending = None;
+        assert_eq!(for_presentation(&mut pending, "play", true), None);
+        assert_eq!(for_presentation(&mut pending, "next", true), Some("play"));
+        assert_eq!(
+            for_presentation(&mut pending, "pause", false),
+            Some("pause")
+        );
+        assert_eq!(pending.take(), Some("next"));
+        assert_eq!(
+            for_presentation(&mut pending, "recolor", false),
+            Some("recolor")
+        );
+        assert!(pending.is_none());
+        assert_eq!(for_presentation(&mut pending, "resume", true), None);
     }
 }

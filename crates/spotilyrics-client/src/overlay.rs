@@ -20,6 +20,7 @@ pub fn scene<'a>(
     let mut scene = Scene {
         time: frame.time,
         transparent: true,
+        continuous: session.playing,
         ..Default::default()
     };
     scene.material.plus_lighter = false;

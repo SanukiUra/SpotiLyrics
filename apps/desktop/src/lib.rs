@@ -216,12 +216,8 @@ impl App {
     }
     fn poll(&mut self) {
         self.player.poll();
-        self.player.ui.chrome.backdrop = self.backdrop.update(
-            self.overlay.as_ref().map(|o| o.window.as_ref()),
-            self.overlay
-                .as_ref()
-                .map_or(0, |_| self.player.ui.overlay_preview().overlay_blur),
-        );
+        let radius = self.player.ui.overlay_preview().overlay_blur;
+        self.player.ui.chrome.backdrop = self.backdrop.update(self.overlay.as_mut(), radius);
         if let Some((epoch, path)) = Picker::take(&mut self.picker) {
             if epoch == self.player.track_epoch() {
                 self.player.import(path);
@@ -266,7 +262,7 @@ impl App {
         }
         #[cfg(windows)]
         if overlay && !main {
-            // The layered HWND has no swapchain of its own. While the main
+            // The overlay has no swapchain of its own. While the main
             // window is minimized, pace its updates with the desktop compositor.
             // SAFETY: DwmFlush takes no handles and runs on the GUI thread.
             let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };

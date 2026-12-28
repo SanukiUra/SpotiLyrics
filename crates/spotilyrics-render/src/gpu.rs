@@ -339,6 +339,13 @@ impl Renderer {
             .build(&mut upload);
         self.queue.submit([upload.finish()]);
     }
+    #[cfg(windows)]
+    pub fn backdrop_blur(&mut self, pixels: f32) -> bool {
+        match &mut self.output {
+            Output::Layered(layer) => layer.blur(pixels),
+            Output::Surface(_) => false,
+        }
+    }
     pub fn resize(&mut self, w: u32, h: u32) -> Result<(), String> {
         if self.config.width == w && self.config.height == h {
             return Ok(());
@@ -474,7 +481,13 @@ impl Renderer {
             }
             #[cfg(windows)]
             Frame::Layered(layer) => {
-                if !layer.present(&self.device, &self.queue, encoder, pre_present)? {
+                if !layer.present(
+                    &self.device,
+                    &self.queue,
+                    encoder,
+                    scene.continuous,
+                    pre_present,
+                )? {
                     return Ok(());
                 }
             }
