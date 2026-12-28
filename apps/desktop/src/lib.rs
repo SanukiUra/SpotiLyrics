@@ -143,6 +143,9 @@ impl App {
         };
         if !enable {
             host.close();
+            // The main surface can be minimized. Stop any pending attempts
+            // to attach the old backdrop without waiting for another frame.
+            self.backdrop.update(None, 0);
         } else if let Err(e) = host.open(options) {
             self.player
                 .ui
@@ -214,10 +217,20 @@ impl App {
             w.set_ime_allowed(self.player.ui.chrome.editing());
         }
     }
-    fn poll(&mut self) {
+    fn poll(&mut self, drawing_overlay: bool) {
         self.player.poll();
-        let radius = self.player.ui.overlay_preview().overlay_blur;
-        self.player.ui.chrome.backdrop = self.backdrop.update(self.overlay.as_mut(), radius);
+        // A main-window redraw may precede the first Wayland frame callback.
+        // Only the floating surface knows that its first buffer was mapped.
+        if !cfg!(target_os = "linux") || drawing_overlay || self.overlay.is_none() {
+            let radius = self.player.ui.overlay_preview().overlay_blur;
+            let capability = self.backdrop.update(self.overlay.as_mut(), radius);
+            if self.player.ui.chrome.backdrop != capability {
+                self.player.ui.chrome.backdrop = capability;
+                // The paused settings panel might already have rendered on
+                // the main callback before the compositor became available.
+                self.next = Repaint::Now;
+            }
+        }
         if let Some((epoch, path)) = Picker::take(&mut self.picker) {
             if epoch == self.player.track_epoch() {
                 self.player.import(path);
@@ -245,7 +258,7 @@ impl App {
         if !main && !overlay {
             return;
         }
-        self.poll();
+        self.poll(overlay);
         let (pos, time) = (self.player.position(), self.player.time());
         if main && let Err(e) = self.draw(pos, time) {
             return self.fail(events, e);

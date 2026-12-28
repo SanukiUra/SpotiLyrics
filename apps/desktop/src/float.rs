@@ -27,7 +27,7 @@ pub struct Floating {
     anchor: Option<PhysicalPosition<f64>>,
 }
 impl Floating {
-    #[cfg(feature = "lifecycle-test")]
+    #[cfg(any(target_os = "linux", feature = "lifecycle-test"))]
     pub fn presented(&self) -> u64 {
         self.gpu.as_ref().map_or(0, Renderer::presented)
     }
@@ -95,7 +95,10 @@ impl Floating {
         renderer
             .draw(&scene, || self.window.pre_present_notify())
             .map_err(Error::Backend)?;
-        self.next = Repaint::animated(player.session.playing, renderer.needs_frame());
+        // A paused Wayland overlay also needs its first frame callback so
+        // that the GNOME extension can attach after the surface maps.
+        let mapping = cfg!(target_os = "linux") && renderer.presented() == 1;
+        self.next = Repaint::animated(player.session.playing, mapping || renderer.needs_frame());
         Ok(())
     }
     pub fn event(&mut self, event: WindowEvent, graphics: &mut Graphics) -> Result<bool> {

@@ -60,11 +60,13 @@ impl Controller {
         overlay: Option<&mut super::float::Floating>,
         radius: i32,
     ) -> Backdrop {
+        #[cfg(target_os = "linux")]
+        let overlay = overlay.filter(|view| self.gnome.is_none() || view.presented() > 0);
         let window = overlay.map(|view| view.window.as_ref());
         let current = window.map(|w| (w.id(), radius));
         #[cfg(target_os = "linux")]
         if let Some(gnome) = &mut self.gnome {
-            if current != self.last && self.last.map(|v| v.0) != current.map(|v| v.0) {
+            if self.last.map(|v| v.0) != current.map(|v| v.0) {
                 gnome.update(None);
             }
             self.last = current;

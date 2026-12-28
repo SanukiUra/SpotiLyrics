@@ -3,5 +3,5 @@
   "name": "SpotiLyrics Desktop Lyrics",
   "description": "Keeps SpotiLyrics desktop lyrics above other windows and blurs the area directly behind that window. No screen capture or network access.",
   "shell-version": ["50"],
-  "version": 1
+  "version": 2
 }

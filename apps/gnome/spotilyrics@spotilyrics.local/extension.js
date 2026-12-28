@@ -41,6 +41,10 @@ export default class SpotiLyrics extends Extension {
         const old = this._windows.get(actor);
         if (old)
             return old;
+        // A D-Bus call can arrive between xdg_toplevel creation and map.
+        // make_above() requires a window that Mutter has put on its stack.
+        if (!actor.mapped || actor.width < 1 || actor.height < 1)
+            return null;
         const win = actor.get_meta_window();
         const raised = !win.is_above();
         if (raised)
@@ -53,6 +57,8 @@ export default class SpotiLyrics extends Extension {
 
     _radius(actor, radius) {
         const entry = this._attach(actor);
+        if (!entry)
+            return false;
         if (!radius) {
             entry.layer?.destroy();
             entry.layer = null;
