@@ -13,7 +13,7 @@
 - **Follow the song.** Words light up as they are sung. Sustained notes glow, and three dots mark instrumental breaks. Scroll to browse without blur. After about 3.5 seconds, the view returns to the current line.
 - **Control your player.** Click the cover to pause or resume. Click a line to jump to it. You can also pin a specific player. Seeking, skipping, shuffle and repeat depend on the controls it exposes.
 - **Find lyrics.** Open LRC, LYS, LYL, YRC, QRC, KRC or TTML files. Search QQ Music, NetEase Cloud Music, Kugou, Musixmatch or LRCLIB. If the automatic match is wrong, choose another result and SpotiLyrics will remember it.
-- **Customize the view.** Choose separate Latin and CJK fonts. For floating lyrics, adjust background opacity and choose between blurred cover art and the view behind the window. Backdrop blur depends on your operating system.
+- **Customize the view.** Choose separate Latin and CJK fonts. Floating lyrics have a transparent background. Choose the text and outline colors, adjust the outline width and blur the view behind the window on supported systems.
 
 SpotiLyrics controls playback through local media sessions. It works with **Spotify**, **NetEase Cloud Music**, **QQ Music** and other players that support system media controls.
 
