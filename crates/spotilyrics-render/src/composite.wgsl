@@ -7,12 +7,12 @@ struct Out{
     @location(0) uv:vec2f,
     @location(1) @interpolate(flat) clip:vec4f,
     @location(2) @interpolate(flat) settings:vec4f,
-    @location(3) @interpolate(flat) origin:vec2f,
+    @location(3) @interpolate(flat) origin_colors:vec4f,
 }
 @vertex fn vs(@builtin(vertex_index) id:u32,@location(0) rect:vec4f,@location(1) tex:vec4f,
-             @location(2) clip:vec4f,@location(3) settings:vec4f,@location(4) origin:vec2f)->Out{
+             @location(2) clip:vec4f,@location(3) settings:vec4f,@location(4) origin_colors:vec4f)->Out{
     let q=vec2f(f32(id&1u),f32(id>>1u));
-    return Out(vec4f(rect.xy+q*rect.zw,0.,1.),tex.xy+tex.zw*q,clip,settings,origin);
+    return Out(vec4f(rect.xy+q*rect.zw,0.,1.),tex.xy+tex.zw*q,clip,settings,origin_colors);
 }
 @fragment fn compose(i:Out)->@location(0) vec4f{
     if any(i.pos.xy<i.clip.xy)||any(i.pos.xy>=i.clip.zw){discard;}
@@ -30,9 +30,12 @@ struct Out{
         // Adding fractional white and clipping afterwards makes a partial
         // edge fully white on light artwork, destroying glyph antialiasing.
         // C + A * min(ink,1-C) = mix(C,min(1,C+ink),A)
-        let dst=textureLoad(backdrop,vec2i(i.pos.xy-i.origin),0).rgb;
+        let dst=textureLoad(backdrop,vec2i(i.pos.xy-i.origin_colors.xy),0).rgb;
         let headroom=max(vec3f(0.),1.-dst-mask.g);
         return vec4f(min(vec3f(mask.r),headroom*mask.a)+mask.g,0.);
     }
-    return vec4f(vec3f(mask.r+mask.g),mask.r);
+    let fill=unpack4x8unorm(u32(i.origin_colors.z)).bgr;
+    let line=unpack4x8unorm(u32(i.origin_colors.w)).bgr;
+    let outside=max(0.,mask.b-mask.a);
+    return vec4f(fill*(mask.r+mask.g)+line*outside,mask.r+outside);
 }

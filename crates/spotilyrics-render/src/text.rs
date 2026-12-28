@@ -64,11 +64,39 @@ impl<'a> Sweep<'a> {
         }
     }
 }
+/// sRGB colors in 0xRRGGBB, with an outward stroke in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub color: u32,
+    pub stroke_color: u32,
+    pub stroke_width: f32,
+}
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            color: 0xffffff,
+            stroke_color: 0,
+            stroke_width: 0.,
+        }
+    }
+}
+impl TextStyle {
+    // Atlas keys include width, but a color change only updates the
+    // compositor. All 24-bit RGB values fit exactly in f32 attributes.
+    fn stroke(self) -> u16 {
+        (self.stroke_width.clamp(0., 32.) * 64.).round() as u16
+    }
+    fn colors(self) -> [f32; 2] {
+        [self.color, self.stroke_color].map(|rgb| (rgb & 0xffffff) as f32)
+    }
+}
+
 pub struct Label<'a> {
     pub content: Cow<'a, str>,
     pub rect: Rect,
     pub size: f32,
     pub role: Role,
+    pub style: TextStyle,
     pub alpha: f32,
     pub highlight: f32,
     pub right: bool,
@@ -93,6 +121,7 @@ impl<'a> Label<'a> {
             rect,
             size,
             role: Role::Regular,
+            style: TextStyle::default(),
             alpha,
             highlight: 1.,
             right: false,
@@ -196,7 +225,7 @@ fn ndc([x, y, w, h]: [f32; 4], size: [u32; 2]) -> [f32; 4] {
     let sy = -2. / size[1] as f32;
     [x * sx - 1., y * sy + 1., w * sx, h * sy]
 }
-type Instance = [f32; 19];
+type Instance = [f32; 21];
 type Run = (usize, std::ops::Range<u32>);
 
 /// Previous-frame instance data for one static paragraph. Atlas addressing is
@@ -218,6 +247,7 @@ struct Placement {
     highlight: f32,
     unit: f32,
     align: [bool; 4],
+    style: TextStyle,
 }
 struct LayoutPass {
     pipeline: g::RenderPipeline,
@@ -235,7 +265,7 @@ struct LayoutPass {
 }
 impl LayoutPass {
     fn new(device: &g::Device, format: g::TextureFormat, ink: bool) -> Self {
-        let attrs = g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32];
+        let attrs = g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x2,4=>Float32x4,5=>Float32x3];
         let max = g::BlendComponent {
             src_factor: g::BlendFactor::One,
             dst_factor: g::BlendFactor::One,
@@ -306,6 +336,7 @@ impl LayoutPass {
             highlight: l.highlight,
             unit: l.unit,
             align: [l.center, l.right, l.tail, l.strip],
+            style: l.style,
         };
         let i = self.used;
         self.used += 1;
@@ -472,7 +503,7 @@ pub struct Text {
     ink: LayoutPass,
     composite: g::RenderPipeline,
     buffer: draw::Stream,
-    quads: Vec<[f32; 18]>,
+    quads: Vec<[f32; 20]>,
     layer: Option<Layer>,
     #[cfg(test)]
     pub(crate) blur_count: usize,
@@ -486,7 +517,7 @@ impl Text {
         let front = LayoutPass::new(device, format, false);
         let ink = LayoutPass::new(device, draw::HDR, true);
         let attrs =
-            g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x2];
+            g::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4];
         let composite = draw::pipeline(
             device,
             include_str!("composite.wgsl"),
@@ -534,7 +565,7 @@ impl Text {
             if r.w <= 0. || r.h <= 0. || r.y + r.h + 64. < clip[1] || r.y - 64. > clip[3] {
                 continue;
             }
-            let is_lyric = label.role.lyric();
+            let is_lyric = label.role.lyric() && !label.foreground;
             let layout = self.typography.shape(
                 &label.content,
                 label.role,
@@ -547,7 +578,10 @@ impl Text {
                     .iter()
                     .any(|p| p.glow > 0.)
                     .then_some(5. * label.unit);
-                let pad = (4. * label.blur.max(glow.unwrap_or(0.)) + label.size * 0.35).ceil();
+                let pad = (4. * label.blur.max(glow.unwrap_or(0.))
+                    + label.size * 0.35
+                    + label.style.stroke_width)
+                    .ceil();
                 let left = (r.x - pad).max(clip[0] - pad).floor();
                 let top = (r.y - pad).max(clip[1] - pad).floor();
                 let tw = ((r.x + r.w + pad).min(clip[2] + pad) - left).ceil() as u32;
@@ -700,14 +734,21 @@ impl Text {
             );
         }
         for attempt in 0..2 {
-            if items
-                .iter()
-                .flat_map(|item| item.layout.glyphs.iter().filter(|g| item.resident(g)))
-                .all(|g| {
-                    self.atlas
-                        .reserve(g, &mut self.typography, ctx, attempt > 0)
-                })
-            {
+            if items.iter().all(|item| {
+                item.layout
+                    .glyphs
+                    .iter()
+                    .filter(|g| item.resident(g))
+                    .all(|g| {
+                        self.atlas.reserve(
+                            g,
+                            item.label.style.stroke(),
+                            &mut self.typography,
+                            ctx,
+                            attempt > 0,
+                        )
+                    })
+            }) {
                 return Ok((items, [left as f32, top as f32]));
             }
             if attempt == 0 {
@@ -740,6 +781,7 @@ impl Text {
                 // ordinary moving wipe must not rerun its neighbors' blur.
                 let filtered = l.blur > 0. || tile.glow.is_some();
                 let fade_scale = ((d - b) / (top_fade + bottom_fade).max(1.)).min(1.);
+                let [color, stroke] = l.style.colors();
                 self.quads.push([
                     left,
                     top,
@@ -759,6 +801,8 @@ impl Text {
                     f32::from(filtered),
                     origin[0],
                     origin[1],
+                    color,
+                    stroke,
                 ]);
                 let replayed = emit(
                     &self.atlas,
@@ -855,8 +899,11 @@ fn emit(
     let scale = label.scale;
     let edge = item.edge;
     let origin_y = delta[1] + r.y + (r.h - p.height * scale) * 0.5;
+    let [color, stroke] = label.style.colors();
     for g in &p.glyphs {
-        let Some(sprite) = atlas.get(g) else { continue };
+        let Some(sprite) = atlas.get(g, label.style.stroke()) else {
+            continue;
+        };
         let mut move_y = 0.;
         let mut move_x = 0.;
         let mut glow = 0.;
@@ -925,6 +972,8 @@ fn emit(
                 r,
                 bottom,
                 f32::from(sprite.color),
+                color,
+                stroke,
             ],
         )
     }

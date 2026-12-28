@@ -16,7 +16,7 @@ mod presets;
 mod text;
 mod typography;
 pub use gpu::{Graphics, Renderer};
-pub use text::{Label, Sweep};
+pub use text::{Label, Sweep, TextStyle};
 #[cfg(target_os = "android")]
 pub use typography::set_android_font_locales;
 pub use typography::{FontAvailability, FontOptions, Role, SfPro, Typography};

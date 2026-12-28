@@ -699,3 +699,87 @@ fn high_density_wrapping_and_unbounded_strips() {
         );
     }
 }
+
+#[test]
+fn overlay_alpha_stroke_is_outside_the_unchanged_timed_fill() {
+    use super::TextStyle;
+    let Some((device, queue, target, read)) = text_probe() else {
+        return;
+    };
+    let view = target.create_view(&Default::default());
+    let mut text = Text::new(&device, g::TextureFormat::Rgba8Unorm);
+    let row = Row {
+        text: "Mo水M".to_owned(),
+        timing: vec![[0, 4, 0, 1000, 0]],
+        ..Default::default()
+    };
+    let mut render = |width: f32, now, color, stroke_color, channel, foreground| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut ctx = draw::Context {
+            device: &device,
+            queue: &queue,
+            encoder: &mut encoder,
+            view: &view,
+            size: [W, H],
+        };
+        drop(draw::begin(
+            ctx.encoder,
+            &view,
+            "Clear floating lyrics",
+            false,
+        ));
+        let mut label = Label::new(
+            row.text.as_str(),
+            Rect::new(12., 4., 232., 88.),
+            43.,
+            if foreground { 1. } else { 0.35 },
+        )
+        .role(Role::Lyric);
+        label.strip = true;
+        label.center = true;
+        label.style = TextStyle {
+            color,
+            stroke_color,
+            stroke_width: width,
+        };
+        label.foreground = foreground;
+        if !foreground {
+            label.sweep = Sweep::at(&row, now);
+        }
+        text.paint(&mut ctx, &[label], None).unwrap();
+        text.paint_front(&mut ctx);
+        read_channel(&device, &queue, encoder, &target, &read, channel)
+    };
+    let red = 0xff0000;
+    let blue = 0x0000ff;
+    let plain = render(0., 500, red, blue, 0, false);
+    let outlined = render(2.5, 500, red, blue, 0, false);
+    let outline = render(2.5, 500, red, blue, 2, false);
+    let thin = render(0.7, 500, red, blue, 2, false);
+    let zero = render(0., 500, red, blue, 2, false);
+    let alpha = render(2.5, 500, red, blue, 3, false);
+    let sum = |v: &[u8]| v.iter().map(|&x| u64::from(x)).sum::<u64>();
+    assert_eq!(sum(&zero), 0);
+    assert!(sum(&thin) > 1000 && sum(&outline) > sum(&thin) * 2);
+    assert!(
+        plain
+            .iter()
+            .zip(&outlined)
+            .all(|(a, b)| a.abs_diff(*b) <= 2)
+    );
+    assert!(
+        outline
+            .iter()
+            .zip(&plain)
+            .all(|(&o, &p)| u16::from(o) + u16::from(p) <= 256)
+    );
+    for ((&f, &s), &a) in outlined.iter().zip(&outline).zip(&alpha) {
+        assert!(a.abs_diff(f.saturating_add(s)) <= 1);
+    }
+    assert_eq!(outline, render(2.5, 1000, red, blue, 2, false));
+    assert_eq!(outline, render(2.5, 500, blue, red, 0, false));
+    assert!(sum(&render(2.5, 1000, red, blue, 0, false)) > sum(&plain));
+    assert!(sum(&render(2.5, 0, blue, red, 0, true)) > 1000);
+    assert_eq!(sum(&render(2.5, 0, 0x00ff00, blue, 0, true)), 0);
+    assert_eq!(sum(&render(0., 0, 0, blue, 2, true)), 0);
+}
